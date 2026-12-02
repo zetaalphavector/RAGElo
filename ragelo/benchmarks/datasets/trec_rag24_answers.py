@@ -173,11 +173,22 @@ def pick_systems(data: AnswerData, n_systems: int, seed: int = 42) -> list[str]:
     complete = [run for run in human_scores(data) if all(run in by_run for by_run in data.answers.values())]
     scores = human_scores(data, complete)
     ranked = sorted(scores, key=lambda run: (-scores[run], run))
-    between, n_bands, rng = ranked[1:-1], n_systems - 2, random.Random(seed)
-    drawn = [
-        rng.choice(between[band * len(between) // n_bands : (band + 1) * len(between) // n_bands])
-        for band in range(n_bands)
-    ]
+    if n_systems <= 0 or not ranked:
+        return []
+    if n_systems == 1 or len(ranked) == 1:
+        return [ranked[0]]
+
+    between, rng = ranked[1:-1], random.Random(seed)
+    # Never ask for more bands than there are systems to fill them, otherwise a
+    # request for more systems than the dataset has indexes an empty slice.
+    n_bands = min(max(n_systems - 2, 0), len(between))
+    if n_bands:
+        drawn = [
+            rng.choice(between[band * len(between) // n_bands : (band + 1) * len(between) // n_bands])
+            for band in range(n_bands)
+        ]
+    else:
+        drawn = []
     return [ranked[0], *drawn, ranked[-1]]
 
 

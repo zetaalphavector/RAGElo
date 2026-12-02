@@ -51,6 +51,15 @@ class TestSystemRanking:
         assert picked[1] in SYSTEMS[6:11] and picked[2] in SYSTEMS[1:6]
         assert pick_systems(data, n_systems=4, seed=1) == picked
 
+    def test_asking_for_more_systems_than_available_returns_every_system(self, tmp_path):
+        write_answers(tmp_path)
+        data = load(tmp_path)
+
+        picked = pick_systems(data, n_systems=len(SYSTEMS) + 8, seed=1)
+
+        assert sorted(picked) == sorted(SYSTEMS)
+        assert len(picked) == len(set(picked))
+
     def test_a_judge_that_follows_the_human_scores_ranks_the_systems_like_the_assessors(
         self, llm_provider_mock, tmp_path
     ):
