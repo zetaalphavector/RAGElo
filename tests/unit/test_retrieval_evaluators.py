@@ -620,6 +620,30 @@ class TestRubricCoverageEvaluator:
         evaluator.evaluate(query, document)
         assert llm_provider_mock.async_call_mocker.call_count == 2, "an edited rubric must re-judge"
 
+    def test_edited_coverage_rubric_only_appends_new_judgments(
+        self, llm_provider_mock, base_experiment_config, tmp_path
+    ):
+        base_experiment_config.update(save_on_disk=True, save_path=str(tmp_path / "coverage.json"))
+        experiment = Experiment(**base_experiment_config)
+        for query in experiment:
+            query.rubric = self._rubric()
+        llm_provider_mock.async_call_mocker.side_effect = lambda input, schema: LLMResponseType(
+            raw_answer="{}",
+            parsed_answer=schema(reasoning="Addresses both.", **dict.fromkeys(_schema_flags(schema), True)),
+        )
+        evaluator = RubricCoverageEvaluator.from_config(
+            config=RubricCoverageEvaluatorConfig(expert_in="geography"), llm_provider=llm_provider_mock
+        )
+        evaluator.evaluate_experiment(experiment)
+        experiment["0"].rubric = [*self._rubric(), Criterion(criterion_name="dates_it", short_question="Dated?")]
+        evaluator.evaluate_experiment(experiment)
+        evaluator.evaluate_experiment(experiment)
+
+        assert llm_provider_mock.async_call_mocker.call_count == 6
+        assert len(experiment.evaluations_cache_path.read_text().splitlines()) == 6
+        for doc in experiment["0"].retrieved_docs.values():
+            assert doc.evaluations["rubric_coverage"].answer.rubric_fingerprint == experiment["0"].rubric_fingerprint
+
     def test_a_judgement_made_before_fingerprints_existed_is_reused(self, llm_provider_mock, experiment):
         query = experiment["0"]
         query.rubric = self._rubric()

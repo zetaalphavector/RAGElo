@@ -101,7 +101,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             if evaluation.exception:
                 failed += 1
                 continue
-            query.add_evaluation(eval_tuple[1], evaluation, exist_ok=True)
+            query.add_evaluation(eval_tuple[1], evaluation, exist_ok=True, force=self._needs_evaluation(*eval_tuple))
         pbar.close()
         if self.config.show_results:
             render_failed_evaluations(evaluations, failed, self.config.rich_print)
@@ -187,7 +187,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
                 eval_tuple,
                 evaluation,
                 exist_ok=True,
-                force=self.config.force,
+                force=self._needs_evaluation(*eval_tuple),
                 should_print=self.config.show_results,
             )
         pbar.close()
@@ -197,6 +197,10 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     @abstractmethod
     def _get_tuples_to_evaluate(self, experiment: Experiment) -> Sequence[tuple[Query, Evaluable]]:
         raise NotImplementedError
+
+    def _needs_evaluation(self, query: Query, evaluable: Evaluable) -> bool:
+        cached = evaluable.evaluations.get(str(self.config.evaluator_name))
+        return self.config.force or cached is None or not self._is_cached_result_valid(query, cached)
 
     def _is_cached_result_valid(self, query: Query, cached: EvaluatorResult) -> bool:
         """Whether a stored judgment can be reused instead of re-judging the evaluable.

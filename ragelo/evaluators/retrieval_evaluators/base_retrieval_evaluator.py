@@ -112,9 +112,9 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
 
         exc = None
         evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in document.evaluations and not self.config.force:
+        if not self._needs_evaluation(query, document):
             cached_eval = document.evaluations[evaluator_name]
-            if isinstance(cached_eval, RetrievalEvaluatorResult) and self._is_cached_result_valid(query, cached_eval):
+            if isinstance(cached_eval, RetrievalEvaluatorResult):
                 return cached_eval
 
         llm_input = self._with_guidelines(self._build_message(query, document))
@@ -151,15 +151,12 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         """
         tuples_to_eval = []
         all_tuples = 0
-        missing_evaluations = 0
-        evaluator_name = str(self.config.evaluator_name)
         for q in experiment:
             for d in q.retrieved_docs.values():
-                if evaluator_name not in d.evaluations:
-                    missing_evaluations += 1
-                tuples_to_eval.append((q, d))
+                if self._needs_evaluation(q, d):
+                    tuples_to_eval.append((q, d))
                 all_tuples += 1
-        if missing_evaluations == 0 and not self.config.force:
+        if not tuples_to_eval and all_tuples:
             logger.info(
                 f"All {all_tuples} documents are already evaluated.\n"
                 "If you want to re-evaluate them, use the --force flag"

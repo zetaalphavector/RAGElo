@@ -147,7 +147,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_answer(self, query: Query, answer: AgentAnswer) -> AnswerEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in answer.evaluations and not self.config.force:
+        if not self._needs_evaluation(query, answer):
             cached = answer.evaluations[evaluator_name]
             if isinstance(cached, AnswerEvaluatorResult):
                 return cached
@@ -210,7 +210,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_game(self, query: Query, game: PairwiseGame) -> PairwiseGameEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in game.evaluations and not self.config.force:
+        if not self._needs_evaluation(query, game):
             cached = game.evaluations[evaluator_name]
             if isinstance(cached, PairwiseGameEvaluatorResult):
                 return cached
@@ -349,19 +349,11 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         """
         tuples_to_eval: list[tuple[Query, Evaluable]] = []
         all_tuples = 0
-        evaluator_name = str(self.config.evaluator_name)
         for q in experiment:
-            if self.config.pairwise:
-                for g in q.pairwise_games.values():
-                    all_tuples += 1
-                    if self.__needs_evaluation(q, g, evaluator_name):
-                        tuples_to_eval.append((q, g))
-
-            else:
-                for a in q.answers.values():
-                    all_tuples += 1
-                    if self.__needs_evaluation(q, a, evaluator_name):
-                        tuples_to_eval.append((q, a))
+            for evaluable in self._get_all_evaluables(q):
+                all_tuples += 1
+                if self._needs_evaluation(q, evaluable):
+                    tuples_to_eval.append((q, evaluable))
 
         if len(tuples_to_eval) == 0 and all_tuples > 0:
             logger.info(f"All {all_tuples} answers are already evaluated")
@@ -417,11 +409,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             for agent_a, agent_b in games:
                 query.add_pairwise_game(agent_a, agent_b)
         experiment.save()
-
-    def __needs_evaluation(self, query: Query, evaluable: Evaluable, evaluator_name: str) -> bool:
-        if self.config.force or evaluator_name not in evaluable.evaluations:
-            return True
-        return not self._is_cached_result_valid(query, evaluable.evaluations[evaluator_name])
 
     def _filter_documents(self, query: Query) -> list[Document]:
         # Check if we will actually include documents in any prompt

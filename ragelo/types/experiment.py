@@ -1177,6 +1177,8 @@ class Experiment:
                 logger.error(f"Failed to validate result for evaluator {evaluator_name}: {e}")
                 continue
 
+            if result.exception:
+                continue
             if result.qid not in self.queries:
                 logger.warning(f"Query {result.qid} not found. Skipping evaluation.")
                 continue
@@ -1208,11 +1210,12 @@ class Experiment:
                 logger.error(f"Unknown result type {type(result)}. Skipping.")
                 continue
 
+            # Results are appended in order, so the latest successful judgment wins.
             self.add_evaluation(
                 (query, evaluable),
                 result,
                 should_save=False,
-                exist_ok=True,
+                force=True,
                 should_print=False,
             )
 

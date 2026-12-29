@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 from pydantic import BaseModel, Field, ValidationError, create_model
 
-from ragelo import get_answer_evaluator
+from ragelo import Experiment, get_answer_evaluator
 from ragelo.evaluators.answer_evaluators import (
     BaseAnswerEvaluator,
     ChatPairwiseEvaluator,
@@ -734,6 +734,42 @@ class TestRubricPairwiseEvaluator:
         assert result.answer.agent_a_wins == 2
         assert result.answer.agent_b_wins == 1
 
+    @pytest.mark.parametrize("force", [False, True])
+    def test_pairwise_rejudgment_survives_reload(self, llm_provider_mock, tmp_path, force):
+        path = str(tmp_path / "experiment.json")
+        experiment = Experiment("pairwise", save_path=path)
+        query = Query(qid="0", query="What is the capital of Brazil?", rubric=self._make_criteria())
+        experiment.add_query(query)
+        experiment.add_agent_answer("Brasilia", query_id="0", agent="a")
+        experiment.add_agent_answer("Rio", query_id="0", agent="b")
+        evaluator = RubricPairwiseEvaluator.from_config(
+            config=RubricPairwiseEvaluatorConfig(expert_in="geography"), llm_provider=llm_provider_mock
+        )
+        llm_provider_mock.async_call_mocker.side_effect = [
+            LLMResponseType(raw_answer=winner, parsed_answer=self._make_evaluation_response([winner] * 3))
+            for winner in ("A", "B", "B", "A")
+        ]
+        evaluator.evaluate_experiment(experiment)
+        game = query.pairwise_games["a-b"]
+        assert game.evaluations["rubric_pairwise"].winner == "A"
+
+        if force:
+            evaluator.config.force = True
+        else:
+            query.rubric[0].short_question = "Was it the capital in 1950?"
+        evaluator.evaluate_experiment(experiment)
+        assert game.evaluations["rubric_pairwise"].winner == "B"
+
+        experiment.save_result(
+            PairwiseGameEvaluatorResult(
+                qid="0", agent_a="a", agent_b="b", evaluator_name="rubric_pairwise", exception="Timeout"
+            )
+        )
+        reopened = Experiment("pairwise", save_path=path)
+        result = reopened["0"].pairwise_games["a-b"].evaluations["rubric_pairwise"]
+        assert result.winner == "B"
+        assert result.answer.rubric_fingerprint == reopened["0"].rubric_fingerprint
+
     def test_rubric_pairwise_prompt_renders_conversations(self, llm_provider_mock, experiment):
         config = RubricPairwiseEvaluatorConfig(expert_in="AI", rubrics={"0": self._make_criteria()}, force=True)
         evaluator = RubricPairwiseEvaluator.from_config(config=config, llm_provider=llm_provider_mock)
@@ -1069,6 +1105,24 @@ class TestRubricArtifact:
         with pytest.raises(RuntimeError, match="prepare_query"):
             evaluator.evaluate(query, query.answers["agent1"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
+
+    def test_incremental_judging_replaces_only_stale_answers(self, llm_provider_mock, experiment):
+        evaluator = RubricPointwiseEvaluator.from_config(
+            config=RubricPointwiseEvaluatorConfig(expert_in="geography"), llm_provider=llm_provider_mock
+        )
+        query = experiment["0"]
+        query.rubric = self._make_criteria()
+        llm_provider_mock.async_call_mocker.side_effect = lambda input, schema: LLMResponseType(
+            raw_answer="{}",
+            parsed_answer=schema(**{k: {"reasoning": "Yes", "fulfillment": True} for k in schema.model_fields}),
+        )
+        evaluator.evaluate_all_evaluables(query)
+        query.rubric = [*query.rubric, Criterion(criterion_name="clarity", short_question="Clear?")]
+        evaluator.evaluate_all_evaluables(query)
+        evaluator.evaluate_all_evaluables(query)
+        assert llm_provider_mock.async_call_mocker.call_count == 2 * len(query.answers)
+        for answer in query.answers.values():
+            assert answer.evaluations["rubric_pointwise"].answer.rubric_fingerprint == query.rubric_fingerprint
 
     def test_an_answer_judged_against_an_edited_rubric_is_re_evaluated(self, llm_provider_mock, experiment):
         evaluator = RubricPointwiseEvaluator.from_config(
