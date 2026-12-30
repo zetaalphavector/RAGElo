@@ -95,8 +95,10 @@ class InstructorProvider(BaseLLMProvider):
             provider_kwargs: dict[str, Any] = {**config.model_kwargs}
             if config.api_key is not None:
                 provider_kwargs["api_key"] = config.api_key.get_secret_value()
+            # New OpenAI models reject the `max_tokens` of the default mode.
+            mode = instructor.Mode.RESPONSES_TOOLS if config.model.startswith("openai/") else None
             instructor_client = instructor.from_provider(
-                config.model, async_client=True, cache=cache, **provider_kwargs
+                config.model, async_client=True, cache=cache, mode=mode, **provider_kwargs
             )
         except ConfigurationError as e:
             raise ValueError(f"Failed to initialize instructor client for model '{config.model}': {e}") from e

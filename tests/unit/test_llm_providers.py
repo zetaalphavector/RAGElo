@@ -4,6 +4,7 @@ import warnings
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from openai import AsyncOpenAI
 from pydantic import SecretStr
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
@@ -530,6 +531,25 @@ class TestInstructorProvider:
         monkeypatch.setattr(instructor, "from_provider", spy_from_provider)
         get_llm_provider("instructor", model="anthropic/fake-model", api_key="test-secret-key")
         assert captured_kwargs.get("api_key") == "test-secret-key"
+
+    def test_the_token_limit_has_the_name_accepted_by_new_openai_models(self, monkeypatch):
+        pytest.importorskip("instructor")
+        from ragelo.llm_providers import get_llm_provider
+
+        bodies = []
+
+        async def record(client, path, *, body, **kwargs):
+            bodies.append(body)
+            raise RuntimeError("Stop here")
+
+        monkeypatch.setattr(AsyncOpenAI, "post", record)
+        provider = get_llm_provider("instructor", model="openai/fake-model", api_key="fake-key", max_tokens=123)
+
+        with pytest.raises(ValueError, match="Stop here"):
+            provider(LLMInputPrompt(user_message="Test"), response_schema=RetrievalEvaluationAnswer)
+
+        assert bodies[0]["max_output_tokens"] == 123
+        assert "max_tokens" not in bodies[0]
 
     @pytest.mark.requires_anthropic
     def test_anthropic_integration(self):
