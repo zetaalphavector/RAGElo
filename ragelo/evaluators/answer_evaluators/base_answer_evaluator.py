@@ -158,7 +158,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             exception=exc,
             usage=usage,
         )
-        return await self.__augment_if_judged(result, query, answer)
+        return await self.__augment_if_evaluated(result, query, answer)
 
     async def __evaluate_single_game(
         self, query: Query, agent_a: str, agent_b: str, prompt: LLMInputPrompt
@@ -260,16 +260,18 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             a_vs_b_result=a_vs_b_result,
             b_vs_a_result=b_vs_a_result,
         )
-        return await self.__augment_if_judged(result, query, game)
+        return await self.__augment_if_evaluated(result, query, game)
 
-    async def __augment_if_judged(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def __augment_if_evaluated(
+        self, result: T_AnswerResult, query: Query, evaluable: Evaluable
+    ) -> T_AnswerResult:
         if result.failed:
             return result
         return await self._augment_judgment(result, query, evaluable)
 
     async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
         """Extend a judgment with checks that need their own LLM calls. Only reached once the
-        evaluable has been judged successfully.
+        evaluable has been evaluated successfully.
         """
         return result
 

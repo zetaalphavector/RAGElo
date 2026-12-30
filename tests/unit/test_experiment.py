@@ -352,7 +352,7 @@ class TestExperiment:
                 qid="0",
                 did=did,
                 evaluator_name=evaluator_name,
-                answer=RetrievalEvaluationAnswer(reasoning="judged", score=score),
+                answer=RetrievalEvaluationAnswer(reasoning="evaluated", score=score),
             ),
         )
 
@@ -377,9 +377,9 @@ class TestExperiment:
         }
 
     def test_get_qrels_skips_documents_it_cannot_score(self, experiment, caplog):
-        """Half-evaluated experiments must still yield qrels for what was judged.
+        """Half-evaluated experiments must still yield qrels for what was evaluated.
 
-        Turning this into an exception would make it impossible to score a run while judging is
+        Turning this into an exception would make it impossible to score a run while evaluation is
         still in progress.
         """
         self._score_document(experiment, "0", 2, "reasoner")
@@ -393,7 +393,7 @@ class TestExperiment:
     def test_get_qrels_zeroes_scores_below_the_threshold(self, experiment):
         """Below-threshold documents stay in the qrels with relevance 0 rather than being dropped.
 
-        Dropping them instead would leave them unjudged, which changes `Judged@k` while leaving
+        Dropping them instead would leave them unevaluated, which changes `Judged@k` while leaving
         `nDCG@k` untouched.
         """
         self._score_document(experiment, "0", 2.0, "reasoner")
@@ -442,7 +442,7 @@ class TestExperiment:
         """The rubric and the criteria a document addresses must both survive a save/load cycle.
 
         Recomputing coverage at a different depth reads the addressed criteria back from disk, so
-        losing them to the base answer type would force re-judging the whole experiment.
+        losing them to the base answer type would force re-evaluating the whole experiment.
         """
         save_path = tmp_path / "exp.json"
         base_experiment_config["save_on_disk"] = True
@@ -493,7 +493,7 @@ class TestExperiment:
                     did=did,
                     evaluator_name="rubric_coverage",
                     answer=RubricCoverageAnswerFormat(
-                        reasoning="judged", criteria_addressed=criteria, score=len(criteria)
+                        reasoning="evaluated", criteria_addressed=criteria, score=len(criteria)
                     ),
                 ),
             )
@@ -525,7 +525,9 @@ class TestExperiment:
                 qid="0",
                 did="0",
                 evaluator_name="rubric_coverage",
-                answer=RubricCoverageAnswerFormat(reasoning="judged", criteria_addressed=["names_capital"], score=1),
+                answer=RubricCoverageAnswerFormat(
+                    reasoning="evaluated", criteria_addressed=["names_capital"], score=1
+                ),
             ),
         )
 
@@ -553,7 +555,7 @@ class TestExperiment:
                 qid="0",
                 did="0",
                 evaluator_name="rubric_coverage",
-                answer=RubricCoverageAnswerFormat(reasoning="judged", criteria_addressed=[], score=0),
+                answer=RubricCoverageAnswerFormat(reasoning="evaluated", criteria_addressed=[], score=0),
             ),
         )
 
@@ -1033,7 +1035,7 @@ class TestExperiment:
                         qid=qid,
                         did=did,
                         evaluator_name="reasoner",
-                        answer=RetrievalEvaluationAnswer(reasoning="judged", score=score),
+                        answer=RetrievalEvaluationAnswer(reasoning="evaluated", score=score),
                     ),
                 )
 
@@ -1066,7 +1068,7 @@ class TestExperiment:
                     did=did,
                     evaluator_name="rubric_coverage",
                     answer=RubricCoverageAnswerFormat(
-                        reasoning="judged", criteria_addressed=criteria, score=len(criteria)
+                        reasoning="evaluated", criteria_addressed=criteria, score=len(criteria)
                     ),
                 ),
             )

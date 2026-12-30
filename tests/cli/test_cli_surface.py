@@ -83,7 +83,7 @@ class TestConfigParameters:
 
         @toy.command()
         @config_command
-        def judge(config: ToyConfig) -> None:
+        def evaluate(config: ToyConfig) -> None:
             received.append(config)
 
         result = CliRunner().invoke(toy, ["q.csv", "--top-k", "3", "--grades", "a", "--grades", "b", "--force"])

@@ -70,15 +70,15 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {%- if documents %}
         [Reference Documents]
         {%- for d in documents %}
-        {%- set judged = d.evaluation and d.evaluation.answer %}
-        {%- if doc and (annotation or reasoning) and judged %}
+        {%- set evaluation = d.evaluation and d.evaluation.answer %}
+        {%- if doc and (annotation or reasoning) and evaluation %}
             Document ID: [{{ d.did }}]
             Content: {{ d.text }}
             Relevance: {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
         ------------------
         {%- elif doc %}
             [{{ d.did }}]: {{ d.text }}
-        {%- elif (annotation or reasoning) and judged %}
+        {%- elif (annotation or reasoning) and evaluation %}
             [{{d.did }}] {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
         {% endif -%}
         {% endfor %}

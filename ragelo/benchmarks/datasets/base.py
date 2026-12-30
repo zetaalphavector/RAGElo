@@ -24,7 +24,7 @@ T_Outcome = TypeVar("T_Outcome")
 
 
 class Dataset(ABC, Generic[T_Evaluator, T_Outcome]):
-    """Human judgments, the experiment an evaluator judges in their place, and the comparison of the two."""
+    """Human judgments, an experiment without them for an evaluator, and the comparison of the two."""
 
     config: BenchmarkDatasetConfig
     data_name: ClassVar[str]
@@ -72,24 +72,24 @@ class Dataset(ABC, Generic[T_Evaluator, T_Outcome]):
     ) -> list[RenderableType]:
         """`outcomes` and `prices` are keyed by (variant, model) and by model."""
 
-    def judge(
+    def evaluate(
         self,
         evaluator: T_Evaluator,
         experiment_name: str,
         results_dir: Path | str,
         clock: Callable[[], float] = time.perf_counter,
     ) -> T_Outcome:
-        """Evaluations are cached per experiment, so a re-run only judges what is missing or failed."""
+        """Evaluations are cached per experiment, so a re-run only evaluates what is missing or failed."""
         results_dir = Path(results_dir)
         results_dir.mkdir(parents=True, exist_ok=True)
         experiment = self.to_experiment(experiment_name, save_path=str(results_dir / f"{experiment_name}.json"))
         name = str(evaluator.config.evaluator_name)
-        cached = sum(name in item.evaluations for item in self.items(experiment))
+        n_cached = sum(name in item.evaluations for item in self.items(experiment))
         started = clock()
         evaluator.evaluate_experiment(experiment)
         seconds = clock() - started
-        judged = sum(name in item.evaluations for item in self.items(experiment))
-        run = Run(judged - cached, seconds, evaluator.config.n_processes, self.calls_per_evaluation)
+        n_evaluated = sum(name in item.evaluations for item in self.items(experiment))
+        run = Run(n_evaluated - n_cached, seconds, evaluator.config.n_processes, self.calls_per_evaluation)
         return self.outcome(experiment, evaluator, record(results_dir / f"{experiment_name}_throughput.json", run))
 
 

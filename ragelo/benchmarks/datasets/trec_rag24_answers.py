@@ -1,8 +1,8 @@
 """TREC 2024 RAG, answer assessments: full system answers with NIST's nugget judgments.
 
 A nugget is an atomic fact a good answer to the topic should contain, marked vital or okay. Every answer of a
-topic is judged against all of the topic's nuggets as support, partial_support or not_support. That is the
-shape of a RAGElo rubric, so a topic's nuggets become its rubric and each answer is judged against it.
+topic is evaluated against all of the topic's nuggets as support, partial_support or not_support. That is the
+shape of a RAGElo rubric, so a topic's nuggets become its rubric and each answer is evaluated against it.
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def load(data_dir: Path) -> AnswerData:
             for i, nugget in enumerate(row["nuggets"], start=1)
         ]
         if nuggets.setdefault(qid, topic_nuggets) != topic_nuggets:
-            raise ValueError(f"Run {row['run_id']} was judged against other nuggets than the rest of topic {qid}")
+            raise ValueError(f"Run {row['run_id']} was evaluated against other nuggets than the rest of topic {qid}")
         queries[qid] = row["query"]
         answers.setdefault(qid, {})[row["run_id"]] = row["answer_text"]
         assignments.setdefault(qid, {})[row["run_id"]] = [nugget["assignment"] for nugget in row["nuggets"]]
@@ -315,7 +315,7 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
             summary = (
                 f"Kendall tau {kendall_tau(scores, ratings):.3f} and Spearman "
                 f"{spearman(scores, ratings):.3f} between the Elo ratings and the human scores.\n"
-                f"Games: {played.n_games} judged, {played.n_failed} failed, {played.ties} tied. The winner is the "
+                f"Games: {played.n_games} evaluated, {played.n_failed} failed, {played.ties} tied. The winner is the "
                 f"answer with the higher human score in {played.agreeing} of the {played.decided} games that have "
                 f"one ({agreement}).\n"
                 f"Per game: {tokens[0]} input and {tokens[2]} output tokens{cost}, "

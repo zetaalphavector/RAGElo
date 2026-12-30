@@ -342,6 +342,6 @@ def test_benchmark_cli_judges_a_dataset_and_reports_the_agreement(mock_llm_provi
     result = runner.invoke(app, arguments, env=ENV)
 
     assert result.exit_code == 0
-    assert "Agreement with the human labels on the 2 of 2 pairs every row judged" in result.stdout
+    assert "Agreement with the human labels on the 2 of 2 pairs every row evaluated" in result.stdout
     assert (tmp_path / "test_all_reasoner_gpt-x_results.jsonl").exists()
     assert runner.invoke(app, arguments[:-4], env=ENV).exit_code != 0, "models and evaluators are required"

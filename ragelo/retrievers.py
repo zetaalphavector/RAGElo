@@ -46,7 +46,7 @@ class RunFile(BaseModel):
 class FileRetriever:
     """Serves a pre-extracted run file as a Retriever.
 
-    Documents without text cannot be judged, so they are dropped at load and counted in
+    Documents without text cannot be evaluated, so they are dropped at load and counted in
     `skipped_without_text`.
     """
 
@@ -64,7 +64,7 @@ class FileRetriever:
             skipped += len(documents) - len(kept)
             runs[qid] = kept
         if skipped:
-            logger.warning(f"{path}: dropped {skipped} documents without text, which cannot be judged.")
+            logger.warning(f"{path}: dropped {skipped} documents without text, which cannot be evaluated.")
         return cls(runs, skipped)
 
     async def retrieve(self, query: Query, top_k: int) -> list[RetrievedDocument]:

@@ -63,7 +63,7 @@ class GradedJudgment(Protocol):
 
     The metrics layer consumes this rather than reaching into a concrete answer format, so a judge
     with a new payload needs no change there. `None` means the judgment carries no usable label and
-    the document is left unjudged.
+    the document stays without a label.
     """
 
     def relevance(self) -> float | int | None: ...
@@ -519,7 +519,7 @@ class RubricSchema(BaseModel):
 
 
 class RubricCoverageAnswerFormat(EvaluationAnswer):
-    """Output format for judging which of a query's rubric criteria a retrieved document addresses.
+    """Output format for evaluating which of a query's rubric criteria a retrieved document addresses.
 
     The LLM answers one criterion at a time through a per-query response schema, so
     `criteria_addressed` is assembled by the evaluator rather than free-listed by the LLM.

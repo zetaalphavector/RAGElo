@@ -164,7 +164,7 @@ class TestRDNAMEvaluator:
         answer = Experiment(**config)["0"].retrieved_docs["0"].evaluations["RDNAM"].answer
         aspect = 2.0 if use_aspects else None
         assert (answer.score, answer.intent_match, answer.trustworthiness) == (1.0, aspect, aspect)
-        assert answer.reasoning.count("Doc judged") == (5 if use_multiple_annotators else 1)
+        assert answer.reasoning.count("Doc evaluated") == (5 if use_multiple_annotators else 1)
 
 
 class TestReasonerEvaluator:
@@ -451,7 +451,7 @@ class TestGuidelines:
         guided = calls[1][0][0]
         assert guided.system_prompt.startswith(plain.system_prompt)
         assert guided.system_prompt.endswith("<guidelines>\nPrefer primary sources.\n</guidelines>")
-        assert "The user message carries only the material to judge." in guided.system_prompt
+        assert "The user message carries only the material to evaluate." in guided.system_prompt
         assert guided.user_message == plain.user_message
 
     def test_rubric_evaluators_pass_guidelines_on_to_rubric_generation(self, llm_provider_mock, experiment):
@@ -545,7 +545,7 @@ class TestRubricCoverageEvaluator:
         with pytest.raises(ValueError, match="less than or equal to 2"):
             criterion_schema(reasoning="too generous", score=3)
 
-    def test_judging_directly_without_a_rubric_raises_instead_of_generating(self, llm_provider_mock, experiment):
+    def test_evaluating_directly_without_a_rubric_raises_instead_of_generating(self, llm_provider_mock, experiment):
         query = experiment["0"]
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography", force=True),
@@ -555,7 +555,7 @@ class TestRubricCoverageEvaluator:
             evaluator.evaluate(query, query.retrieved_docs["0"])
 
     def test_evaluate_experiment_generates_the_rubric_from_the_pooled_documents(self, llm_provider_mock, experiment):
-        def generate_then_judge(input, response_schema):
+        def generate_then_evaluate(input, response_schema):
             if issubclass(response_schema, RubricSchema):
                 parsed = RubricSchema(criteria=self._rubric())
             else:
@@ -565,7 +565,7 @@ class TestRubricCoverageEvaluator:
                 )
             return LLMResponseType(raw_answer=parsed.model_dump_json(), parsed_answer=parsed)
 
-        llm_provider_mock.async_call_mocker.side_effect = generate_then_judge
+        llm_provider_mock.async_call_mocker.side_effect = generate_then_evaluate
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography"),
             llm_provider=llm_provider_mock,
@@ -618,7 +618,7 @@ class TestRubricCoverageEvaluator:
 
         query.rubric = [*self._rubric(), Criterion(criterion_name="dates_it", short_question="Does it give a date?")]
         evaluator.evaluate(query, document)
-        assert llm_provider_mock.async_call_mocker.call_count == 2, "an edited rubric must re-judge"
+        assert llm_provider_mock.async_call_mocker.call_count == 2, "an edited rubric must be evaluated again"
 
     def test_a_judgement_made_before_fingerprints_existed_is_reused(self, llm_provider_mock, experiment):
         query = experiment["0"]

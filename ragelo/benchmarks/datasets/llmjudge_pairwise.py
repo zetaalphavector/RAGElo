@@ -49,7 +49,7 @@ class Preferences:
 
     @property
     def accuracy(self) -> float | None:
-        """None when no game was judged. A game with a failed answer order is not judged."""
+        """None when no game was evaluated. A game with a failed answer order is not evaluated."""
         return (self.correct + self.ties / 2) / self.n_games if self.n_games else None
 
     @property

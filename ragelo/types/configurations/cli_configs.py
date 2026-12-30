@@ -119,10 +119,10 @@ class CLIConfig(BaseCLIConfig):
 
 
 class CLIBenchmarkConfig(BenchmarkDatasetConfig):
-    models: list[str] | None = Field(default=None, description="The models to judge with.")
+    models: list[str] | None = Field(default=None, description="The models to use.")
     evaluators: list[str] | None = Field(
         default=None,
-        description="The evaluators to judge with. A retrieval dataset takes the names in "
+        description="The evaluators to use. A retrieval dataset takes the names in "
         "ragelo/benchmarks/variants.py, the others take the name of a pairwise answer evaluator.",
     )
     prices: list[str] | None = Field(
@@ -133,7 +133,7 @@ class CLIBenchmarkConfig(BenchmarkDatasetConfig):
         default=None,
         description="The directory where the judgments are cached. Defaults to benchmarks/results/<dataset>.",
     )
-    tag: str = Field(default="", description="Suffix of the experiment names, to judge again beside an old cache.")
+    tag: str = Field(default="", description="Suffix of the experiment names, to evaluate again beside an old cache.")
     n_processes: int = Field(default=16, description="The number of parallel LLM calls to use for the evaluation.")
 
 

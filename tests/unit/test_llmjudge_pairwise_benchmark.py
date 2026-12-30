@@ -35,9 +35,9 @@ class TestPairwisePreferences:
         evaluator = get_answer_evaluator("pairwise", llm_provider=llm_provider_mock)
 
         llm_provider_mock.async_call_mocker = prefers(dataset.data.passages["p2"])
-        right = dataset.judge(evaluator, "right", tmp_path)
+        right = dataset.evaluate(evaluator, "right", tmp_path)
         llm_provider_mock.async_call_mocker = prefers(dataset.data.passages["p3"])
-        wrong = dataset.judge(evaluator, "wrong", tmp_path)
+        wrong = dataset.evaluate(evaluator, "wrong", tmp_path)
 
         assert (right.n_games, right.accuracy, right.ties) == (1, 1.0, 0)
         assert (wrong.n_games, wrong.accuracy, wrong.ties) == (1, 0.0, 0)
@@ -49,7 +49,7 @@ class TestPairwisePreferences:
         evaluator = get_answer_evaluator("pairwise", llm_provider=llm_provider_mock)
         llm_provider_mock.async_call_mocker = prefers("a passage nobody wrote")
 
-        tied = dataset.judge(evaluator, "tied", tmp_path)
+        tied = dataset.evaluate(evaluator, "tied", tmp_path)
 
         assert (tied.accuracy, tied.accuracy_over_queries, tied.ties) == (0.5, 0.5, 1)
         assert (tied.points_by_grades, tied.points_by_query) == ({(2, 1): [0.5]}, {"q2": [0.5]})
@@ -61,6 +61,6 @@ class TestPairwisePreferences:
         evaluator = get_answer_evaluator("pairwise", llm_provider=llm_provider_mock)
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=TimeoutError())
 
-        found = dataset.judge(evaluator, "failed", tmp_path)
+        found = dataset.evaluate(evaluator, "failed", tmp_path)
 
         assert (found.n_games, found.n_failed, found.accuracy) == (0, 1, None)

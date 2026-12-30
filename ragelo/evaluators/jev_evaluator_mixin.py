@@ -29,7 +29,7 @@ class JevEvaluatorMixin:
             )
 
     def _batch_key(self, query: Query) -> str:
-        """What is judged for one query shares its requests. Two experiments reuse query ids, so the key names
+        """What is evaluated for one query shares its requests. Two experiments reuse query ids, so the key names
         this query object and not only its id."""
         return f"{self.config.evaluator_name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
 

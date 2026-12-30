@@ -8,7 +8,7 @@ pure function of qrels and runs, with no notion of who produced the labels.
    rubric a complete answer must satisfy. Owned, versioned and reviewed by a human. A judge must
    never be able to regenerate the artifact it is scored against, or the evaluation reduces to two
    LLM approaches agreeing with each other. Generators produce artifacts; they are not judges, and
-   they run before judging rather than inside it.
+   they run before evaluating rather than inside it.
 2. **Judges** — read artifacts, ask an LLM, and write a typed judgment onto an evaluable. A judge's
    identity is its name, so adding one should be cheap.
 3. **Measures** — turn judgments into numbers. They know about qrels and runs, never about which
@@ -66,7 +66,7 @@ flowchart TB
 | artifact → judge | `Query.rubric` | A rubric on the query is persisted, reviewable, and shared by every judge that grades against it, rather than being private to one evaluator instance. |
 | caller → experiment | `Experiment.add_query` idempotence | Re-adding an existing query keeps the stored query and everything accumulated on it (documents, rubric, evaluations); `force=True` replaces it. A harness can re-declare its query set every run without discarding paid-for judgements or keeping documents retrieved for a since-edited query. |
 | retriever → experiment | the `Retriever` protocol returning `RetrievedDocument`s | `run_retrievers` records the mapping key as the agent name and pools by `did`, so one judgement serves every system that surfaced the document. A `did` arriving with different text raises rather than silently merging two corpora. |
-| generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any judging starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
+| generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any evaluation starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
 | inputs → judgment | `EvaluatorResult.fingerprint` | A judgment is only valid for the inputs behind it. The fingerprint is a hash of the prompts, the response schema, the model, the rubric and the built-in criteria. A run evaluates again only what has another fingerprint. Documents in the prompt count too: if new documents enter the prompt of a game, that game is evaluated again. |
 | judgment → storage slot | `Query.add_evaluation` | An evaluable keeps one judgment per evaluator. A judgment with the same fingerprint replaces the stored one only with `force=True`. The results file keeps the older ones too, and a reload takes the last one. A judgment without a fingerprint comes from a version before 0.8.0, and is reused. A failed judgment never replaces another one. |
 | judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so its `answer` union says what it can *store*. Deriving the request schema from that union's first member would let a reordering change what the LLM is asked for. |
@@ -101,17 +101,17 @@ judgement serves every system that surfaced that document.
 ### Artifact production is a phase, not a side effect
 
 `evaluate_experiment` and `evaluate_all_evaluables` run `prepare_experiment` / `prepare_query`
-before judging. `BaseEvaluator` declares both as no-ops; an evaluator that grades against data it
+before evaluating. `BaseEvaluator` declares both as no-ops; an evaluator that grades against data it
 can generate overrides them, and the rubric evaluators do so by delegating to `RubricGenerator`.
 
 The ordering is the point. Generation used to happen inside `evaluate_async`, so the first
 evaluable to reach a query created the rubric that the rest were graded against, concurrently with
-judging. Now every rubric exists, is persisted and can be edited before the first judgment is
-asked for. Judging one evaluable directly, without the phase, raises and names the ways to supply a
+evaluating. Now every rubric exists, is persisted and can be edited before the first judgment is
+asked for. Evaluating one evaluable directly, without the phase, raises and names the ways to supply a
 rubric rather than quietly generating one.
 
 Per-evaluable work that genuinely needs its own LLM calls has its own hook, `_augment_judgment`,
-reached only after the evaluable has been judged successfully. That is how the built-in
+reached only after the evaluable has been evaluated successfully. That is how the built-in
 evidence-recall and citation-quality criteria attach. Neither rubric evaluator overrides
 `evaluate_async` any more, so neither can bypass the judgment cache or swallow an exception.
 
@@ -129,7 +129,7 @@ use it. An answer without context gets the plain prompt.
 - **Jev:** it sees the context without the rules. The provider sends the system prompt only for questions that have no
   instructions, and the Jev rubric evaluators always set them.
 
-### Aggregates are derived, not judged
+### Aggregates are derived, not evaluated
 
 A judge records one verdict per criterion and nothing else. Everything above that (`average_score`
 for pointwise, the win totals, `winner`, `margin` and `mean_confidence` for pairwise) is a
@@ -168,7 +168,7 @@ without `pyndeval` they appear in the `ir_measures` registry but are unsupported
 
 `evaluate_retrieval` reports each agent's aggregate, which says which number is bigger but not
 whether the difference is real. `compare_retrieval` reads the same qrels and runs, fixes one query
-domain per metric (every judged query for flat measures, every rubric-carrying query for coverage
+domain per metric (every evaluated query for flat measures, every rubric-carrying query for coverage
 ones), counts a query missing from a run as 0, and reports per-query deltas, win/tie/loss counts
 and a two-sided sign-flip permutation p-value computed in numpy. The zero-fill is what makes the
 comparison paired: both systems are scored over the same denominator, at the cost of means that can

@@ -54,12 +54,12 @@ def load(data_dir: Path, split: str) -> RetrievalData:
             if qid in qrels:
                 queries[qid] = text
 
-    judged = {did for labels in qrels.values() for did in labels}
+    labelled_dids = {did for labels in qrels.values() for did in labels}
     passages = {}
     with open(data_dir / PASSAGES_FILE, encoding="utf-8") as f:
         for line in f:
             passage = json.loads(line)
-            if passage["docid"] in judged:
+            if passage["docid"] in labelled_dids:
                 passages[passage["docid"]] = passage["doc"]
 
     return RetrievalData(queries=queries, passages=passages, qrels=qrels)

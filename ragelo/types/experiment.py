@@ -573,7 +573,7 @@ class Experiment:
     ) -> RetrievalComparisonResult:
         """Paired per-metric comparison of two agents' runs, with a sign-flip permutation p-value.
 
-        Means run over every judged query, counting one absent from an agent's run as 0; deltas
+        Means run over every evaluated query, counting one absent from an agent's run as 0; deltas
         and win/tie/loss counts read as agent_b minus agent_a.
         """
         measures = [parse_measure(metric) for metric in metrics]
@@ -594,7 +594,7 @@ class Experiment:
             )
             flat_qids = {qid for qid, judgements in qrels.items() if judgements}
             if not flat_qids:
-                raise ValueError("No query has a judged document. Run a retrieval evaluator first.")
+                raise ValueError("No query has an evaluated document. Run a retrieval evaluator first.")
         rubric_qrels = (
             self.get_rubric_qrels(retrieval_evaluator_name=retrieval_evaluator_name) if coverage_measures else []
         )

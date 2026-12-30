@@ -61,7 +61,7 @@ class TestSystemRanking:
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=prefers_the_higher_numbered_system)
         evaluator = get_answer_evaluator("pairwise", llm_provider=llm_provider_mock)
 
-        played = dataset.judge(evaluator, "elo", tmp_path)
+        played = dataset.evaluate(evaluator, "elo", tmp_path)
 
         assert (played.n_games, played.n_failed, played.ties) == (12, 0, 0)
         assert (played.agreeing, played.decided) == (12, 12)

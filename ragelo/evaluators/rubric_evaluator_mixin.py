@@ -80,7 +80,7 @@ class RubricEvaluatorMixin:
             raise RuntimeError(
                 f"Query {query.qid} has no rubric to grade against. Rubrics are produced by "
                 "prepare_experiment() / prepare_query(), which evaluate_experiment() and "
-                "evaluate_all_evaluables() run for you. Judging a single evaluable directly needs "
+                "evaluate_all_evaluables() run for you. Evaluating a single evaluable directly needs "
                 "query.rubric set, config.rubrics, or a RubricGenerator run first."
             )
         if fingerprint not in self.answer_schema_cache:

@@ -10,7 +10,7 @@
 
 **RAGElo**[^1] is a streamlined toolkit for evaluating Retrieval Augmented Generation (RAG)-powered Large Language Models (LLMs) question answering agents using the Elo rating system.
 
-While it has become easier to prototype and incorporate generative LLMs in production, evaluation is still the most challenging part of the solution. Comparing different outputs from multiple prompt and pipeline variations to a "gold standard" is not easy. Still, we can ask a powerful LLM to judge between pairs of answers and a set of questions.
+While it has become easier to prototype and incorporate generative LLMs in production, evaluation is still the most challenging part of the solution. Comparing different outputs from multiple prompt and pipeline variations to a "gold standard" is not easy. Still, we can ask a powerful LLM to compare pairs of answers for a set of questions.
 
 This led us to develop a simple tool for tournament-style Elo ranking of LLM outputs. By comparing answers from different RAG pipelines and prompts over multiple questions, RAGElo computes a ranking of the different settings, providing a good overview of what works (and what doesn't).
 
@@ -124,7 +124,7 @@ The generator asks for supporting evidence per criterion by default, which the a
 
 Every evaluator config and the rubric generator accept `guidelines`, free text from the evaluation author that is appended to the system prompt. Use it to steer what counts as evidence without rewriting the prompt; the prompt tells the model that guidelines never change the task, the scale or the output format.
 
-`evaluate_experiment` and `evaluate_all_evaluables` generate any missing rubric before they start judging, so every answer in a run is graded against the same criteria. Judging a single answer directly with `evaluate()` does not generate one: set `query.rubric`, pass `rubrics=` in the config, or run the generator below.
+`evaluate_experiment` and `evaluate_all_evaluables` generate any missing rubric before they start evaluating, so every answer in a run is graded against the same criteria. Evaluating a single answer directly with `evaluate()` does not generate one: set `query.rubric`, pass `rubrics=` in the config, or run the generator below.
 
 #### Showing the context of an answer
 
@@ -335,7 +335,7 @@ The experiment is save as a JSON in `ragelo_cache/experiment_name.json`.
 
 ### ⚖️ Comparing two retrieval systems end-to-end
 
-To A/B test retrieval systems, wrap each one in the `Retriever` protocol: any object with an async `retrieve(query, top_k)` method returning ranked `RetrievedDocument`s. `Experiment.run_retrievers` pools whatever they return, a retrieval evaluator judges the pool, and `compare_retrieval` reports the paired difference (metrics require `pip install 'ragelo[eval]'`):
+To A/B test retrieval systems, wrap each one in the `Retriever` protocol: any object with an async `retrieve(query, top_k)` method returning ranked `RetrievedDocument`s. `Experiment.run_retrievers` pools whatever they return, a retrieval evaluator evaluates the pool, and `compare_retrieval` reports the paired difference (metrics require `pip install 'ragelo[eval]'`):
 
 ```python
 from ragelo import Experiment, RetrievedDocument, get_retrieval_evaluator
@@ -369,7 +369,7 @@ experiment.compare_retrieval("keyword", "hybrid", metrics=["nDCG@10", "R@50"])
     R@50       0.7104     0.7815     +0.0711    10/7/3      0.0489
 ```
 
-The mapping key becomes the agent name. Documents are pooled by `did`, so a document both systems retrieve is judged once and the judgment serves both; systems searching different corpora must namespace their IDs. `run_retrievers` saves after every fetch and skips (query, retriever) pairs already pooled, so an interrupted run resumes where it stopped and adding a third system later only fetches what is new.
+The mapping key becomes the agent name. Documents are pooled by `did`, so a document both systems retrieve is evaluated once and the judgment serves both; systems searching different corpora must namespace their IDs. `run_retrievers` saves after every fetch and skips (query, retriever) pairs already pooled, so an interrupted run resumes where it stopped and adding a third system later only fetches what is new.
 
 `compare_retrieval` pairs the runs on a fixed query set per metric (a query missing from a run counts as 0), reports per-query win/tie/loss counts, and computes a two-sided sign-flip permutation p-value over the per-query differences. Because of the zero-fill, its means can differ slightly from `evaluate_retrieval`, which averages only over the queries a run scored. The returned `RetrievalComparisonResult` carries `per_query_delta` for every metric, so the biggest wins and losses are one `sorted()` away.
 

@@ -173,7 +173,7 @@ class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase):
     )
     include_evidence_in_evaluation: bool = Field(
         default=False,
-        description="Include evidence snippets in the pairwise evaluation prompt for evidence-grounded judging.",
+        description="Include evidence snippets in the pairwise evaluation prompt for evidence-grounded evaluation.",
     )
     max_evidence_tokens: int = Field(
         default=2000,

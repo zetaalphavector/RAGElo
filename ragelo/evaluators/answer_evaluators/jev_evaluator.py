@@ -119,8 +119,10 @@ class JevRubricPointwiseEvaluator(JevRubricEvaluatorMixin, RubricPointwiseEvalua
         processed = super()._process_answer(
             LLMResponseType(raw_answer=llm_response.raw_answer, parsed_answer=verdicts), query
         )
-        for judged in processed.parsed_answer.criteria:
-            judged.probability = self._jev_answer(llm_response, judged.criterion.criterion_name).probability
+        for criterion_evaluation in processed.parsed_answer.criteria:
+            criterion_evaluation.probability = self._jev_answer(
+                llm_response, criterion_evaluation.criterion.criterion_name
+            ).probability
         return processed
 
 

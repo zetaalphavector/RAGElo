@@ -125,9 +125,9 @@ def answer_model_factory(input: LLMInputPrompt, response_schema, **kwargs):
         )
     if isinstance(response_schema, type) and response_schema.__name__.startswith("RDNAM"):
         fields = response_schema.model_fields
-        judged = fields["annotator_1"].annotation.model_fields if "annotator_1" in fields else fields
-        judgment = {"reasoning": "Doc judged", "score": 1, "intent_match": 2, "trustworthiness": 2}
-        judgment = {name: judgment[name] for name in judged}
+        names = fields["annotator_1"].annotation.model_fields if "annotator_1" in fields else fields
+        judgment = {"reasoning": "Doc evaluated", "score": 1, "intent_match": 2, "trustworthiness": 2}
+        judgment = {name: judgment[name] for name in names}
         raw_answer = json.dumps({name: judgment for name in fields} if "annotator_1" in fields else judgment)
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=response_schema.model_validate_json(raw_answer))
     if isinstance(response_schema, type) and issubclass(response_schema, PairwiseEvaluationAnswer):

@@ -126,7 +126,7 @@ class JevProvider(BaseLLMProvider):
     @staticmethod
     def _state(input: LLMInputPrompt) -> str:
         if input.user_message is None:
-            raise ValueError("Jev judges a state, which the jev evaluators pass as the user message.")
+            raise ValueError("Jev evaluates a state, which the jev evaluators pass as the user message.")
         return input.user_message
 
     @staticmethod

@@ -25,7 +25,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
     Where a relevance evaluator asks for one holistic score, this decomposes the judgement into
     the query's rubric (`query.rubric`) and asks the LLM to verify each criterion separately, so
     the judgement is inspectable criterion by criterion. The rubric is an artifact settled before
-    judging starts: supplied on the query, seeded from `config.rubrics`, or generated in the
+    evaluation starts: supplied on the query, seeded from `config.rubrics`, or generated in the
     prepare phase from `config.rubric_source` (the pooled documents or the reference answer).
 
     With `config.graduated_scoring` each criterion is scored 0 to `config.max_score` with its own
@@ -55,7 +55,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         For each criterion, decide whether the retrieved document addresses it.
         {%- endif %}
 
-        Judge the document, not the question, and judge each criterion on its own:
+        Evaluate the document, not the question, and evaluate each criterion on its own:
         - A criterion is addressed only if the document states the information the criterion asks for.
         - Sharing a system name, a process name or vocabulary with the question does not address a
           criterion if the document does not carry the information itself.

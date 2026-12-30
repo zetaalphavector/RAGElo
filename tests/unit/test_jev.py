@@ -476,11 +476,11 @@ class TestJevBatching:
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests))
         one, other = self.query("q", [0.9, 0.8]), self.query("q", [0.1, 0.2])
 
-        async def judge_both_at_once() -> None:
+        async def evaluate_both_at_once() -> None:
             pairs = [(query, document) for query in (one, other) for document in query.retrieved_docs.values()]
             await asyncio.gather(*(evaluator.evaluate_async(pair) for pair in pairs))
 
-        call_async_fn(judge_both_at_once)
+        call_async_fn(evaluate_both_at_once)
 
         assert len(requests) == 2
         for request in requests:

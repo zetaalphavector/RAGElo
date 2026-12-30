@@ -149,7 +149,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         return failures
 
     def prepare_experiment(self, experiment: Experiment) -> None:
-        """Produce the artifacts this evaluator grades against, before any judging starts."""
+        """Produce the artifacts this evaluator grades against, before any evaluation starts."""
         for query in experiment:
             self.prepare_query(query)
 

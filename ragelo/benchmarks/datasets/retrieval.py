@@ -31,7 +31,7 @@ class RetrievalData:
 
     @property
     def n_pairs(self) -> int:
-        return sum(len(judged) for judged in self.qrels.values())
+        return sum(len(labels) for labels in self.qrels.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,18 +63,18 @@ def sample(data: RetrievalData, n_pairs: int, seed: int = 42) -> RetrievalData:
         for qid, did in rng.sample(pairs, round(n_pairs * len(pairs) / data.n_pairs)):
             qrels.setdefault(qid, {})[did] = label
 
-    judged = {did for labels in qrels.values() for did in labels}
+    labelled_dids = {did for labels in qrels.values() for did in labels}
     return RetrievalData(
         queries={qid: data.queries[qid] for qid in qrels},
-        passages={did: data.passages[did] for did in judged},
+        passages={did: data.passages[did] for did in labelled_dids},
         qrels=qrels,
     )
 
 
-def common_pairs(judged: Iterable[Judgments]) -> set[tuple[str, str]]:
+def common_pairs(outcomes: Iterable[Judgments]) -> set[tuple[str, str]]:
     """The pairs every judge scored. A judge that scored nothing gets an empty row, and is left out here
     because it would otherwise leave every other row empty too."""
-    scored = [{(qid, did) for qid, scores in judgments.scores.items() for did in scores} for judgments in judged]
+    scored = [{(qid, did) for qid, scores in judgments.scores.items() for did in scores} for judgments in outcomes]
     return set.intersection(*(pairs for pairs in scored if pairs)) if any(scored) else set()
 
 
@@ -84,7 +84,7 @@ def rank(value: float) -> tuple[bool, float]:
 
 
 class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
-    """Judged query and passage pairs, for the retrieval evaluators of `RETRIEVAL_VARIANTS`."""
+    """Labelled query and passage pairs, for the retrieval evaluators of `RETRIEVAL_VARIANTS`."""
 
     @abstractmethod
     def load(self) -> RetrievalData: ...
@@ -141,13 +141,13 @@ class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
     def tables(
         self, outcomes: Mapping[tuple[str, str], Judgments], prices: Mapping[str, Price]
     ) -> list[RenderableType]:
-        """Agreement is computed over the pairs every row judged, so that a judge that failed on the hard
+        """Agreement is computed over the pairs every row evaluated, so that a judge that failed on the hard
         passages is not compared on an easier subset."""
         common = common_pairs(outcomes.values())
         table = Table(
-            title=f"Agreement with the human labels on the {len(common)} of {self.data.n_pairs} pairs every row judged",
+            title=f"Agreement with the human labels on the {len(common)} of {self.data.n_pairs} pairs every row evaluated",
             caption="Ranked by the Spearman of the rounded labels, which fractional and integer judges share. "
-            "Its interval resamples queries. Tokens and cost cover judged pairs only.",
+            "Its interval resamples queries. Tokens and cost cover evaluated pairs only.",
         )
         for column in (
             "evaluator",
@@ -163,7 +163,7 @@ class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
             "input tokens",
             "cached tokens",
             "output tokens",
-            "USD / 1k judged",
+            "USD / 1k evaluated",
             "evaluations / s",
         ):
             table.add_column(column)
@@ -175,7 +175,7 @@ class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
             }
             result = agreement(self.data.qrels, scores, max_label=judgments.max_score)
             low, high = spearman_interval(self.data.qrels, scores)
-            n_judged = sum(len(by_did) for by_did in judgments.scores.values())
+            n_evaluated = sum(len(by_did) for by_did in judgments.scores.values())
             cells = [
                 variant,
                 model,
@@ -185,7 +185,7 @@ class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
                 f"{result.spearman:.3f}",
                 f"{low:.3f} to {high:.3f}",
                 f"{result.spearman_raw:.3f}",
-                *usage_cells(judgments.usages, n_judged, prices.get(model)),
+                *usage_cells(judgments.usages, n_evaluated, prices.get(model)),
                 judgments.throughput.cell(),
             ]
             rows.append((rank(result.spearman), cells))

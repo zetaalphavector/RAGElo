@@ -402,11 +402,11 @@ class TestBidirectionalPairwise:
         return LLMResponseType(raw_answer=answer.model_dump_json(), parsed_answer=answer)
 
     @pytest.mark.parametrize("failing_order", [0, 1])
-    def test_a_game_with_a_failed_answer_order_is_not_stored_and_is_judged_again(
+    def test_a_game_with_a_failed_answer_order_is_not_stored_and_is_evaluated_again(
         self, failing_order, llm_provider_mock, experiment, pairwise_answer_eval_config
     ):
         """One answer order alone would decide the game without the position-bias control, and being
-        cached as judged it would never be repaired. A timeout has an empty message, which used to
+        cached as evaluated it would never be repaired. A timeout has an empty message, which used to
         make the failed order read as a success."""
         experiment.queries = {"0": experiment["0"]}
         evaluator = PairwiseAnswerEvaluator.from_config(
@@ -709,7 +709,7 @@ class TestRubricPairwiseEvaluator:
             force=True,
         )
         eval_response = self._make_evaluation_response(["A", "B", "A"])
-        # Reversed direction: an unbiased judge that judges the same content the same
+        # Reversed direction: an unbiased judge that evaluates the same content the same
         # way regardless of position will produce mirrored winners (A ↔ B) when the
         # agents are swapped. Without this, the bidirectional reconciliation would
         # correctly cancel out the verdicts as position-biased.
@@ -1010,15 +1010,15 @@ class TestRubricArtifact:
         evaluator.evaluate_all_evaluables(query)
 
         assert [c.criterion_name for c in query.rubric] == ["accuracy", "completeness"]
-        judged = query.answers["agent1"].evaluations["rubric_pointwise"]
-        assert isinstance(judged.answer, RubricPointwiseAnswerFormat)
+        evaluation = query.answers["agent1"].evaluations["rubric_pointwise"]
+        assert isinstance(evaluation.answer, RubricPointwiseAnswerFormat)
         # One rubric generated for the query, then one judgement per answer.
         generation_prompt = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         for document in query.retrieved_docs.values():
             assert document.text in generation_prompt.user_message
         assert llm_provider_mock.async_call_mocker.call_count == 1 + len(query.answers)
 
-    def test_every_rubric_is_generated_before_any_judging_starts(self, llm_provider_mock, experiment):
+    def test_every_rubric_is_generated_before_any_evaluation_starts(self, llm_provider_mock, experiment):
         criteria = self._make_criteria()
         eval_schema = create_model(
             "EvaluationSchema",
@@ -1037,7 +1037,7 @@ class TestRubricArtifact:
             if response_schema is RubricSchema:
                 phases.append("generate")
                 return LLMResponseType(raw_answer="rubric", parsed_answer=RubricSchema(criteria=criteria))
-            phases.append("judge")
+            phases.append("evaluate")
             return LLMResponseType(
                 raw_answer="eval",
                 parsed_answer=eval_schema(
@@ -1056,10 +1056,10 @@ class TestRubricArtifact:
 
         n_queries = len(list(experiment))
         assert phases[:n_queries] == ["generate"] * n_queries
-        assert set(phases[n_queries:]) == {"judge"}
+        assert set(phases[n_queries:]) == {"evaluate"}
         assert all(q.rubric for q in experiment)
 
-    def test_judging_a_rubricless_query_directly_says_how_to_get_a_rubric(self, llm_provider_mock, experiment):
+    def test_evaluating_a_rubricless_query_directly_says_how_to_get_a_rubric(self, llm_provider_mock, experiment):
         evaluator = RubricPointwiseEvaluator.from_config(
             config=RubricPointwiseEvaluatorConfig(expert_in="AI", force=True),
             llm_provider=llm_provider_mock,

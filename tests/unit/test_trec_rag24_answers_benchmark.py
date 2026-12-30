@@ -66,7 +66,7 @@ class TestNuggetsAsRubrics:
             expected
         )
 
-    def test_a_run_judged_against_other_nuggets_is_an_error(self, tmp_path):
+    def test_a_run_evaluated_against_other_nuggets_is_an_error(self, tmp_path):
         write_rows(tmp_path, {"run_a": ["support"] * 3})
         other = json.loads((tmp_path / NUGGETS_FILE).read_text())
         other["run_id"] = "run_b"
@@ -80,7 +80,7 @@ class TestNuggetsAsRubrics:
     def test_a_graduated_rubric_judgment_reproduces_the_weighted_score_of_the_same_labels(
         self, llm_provider_mock, tmp_path
     ):
-        """Judging on a 0-2 scale with the track's weights makes `average_score` the track's weighted score."""
+        """Evaluating on a 0-2 scale with the track's weights makes `average_score` the track's weighted score."""
         write_rows(tmp_path, {"run_a": ["support", "partial_support", "not_support"]})
         dataset = get_dataset("trec_rag24_answers", data_dir=tmp_path, n_systems=2)
         data = dataset.data
@@ -102,12 +102,12 @@ class TestNuggetsAsRubrics:
 
         evaluator.evaluate_experiment(experiment)
 
-        judged = experiment["2024-1"].answers["run_a"].evaluations["rubric_pointwise"].answer
+        evaluation = experiment["2024-1"].answers["run_a"].evaluations["rubric_pointwise"].answer
         human = nugget_score(
             data.nuggets["2024-1"], human_fulfillments(data, "2024-1", "run_a"), vital_only=False, strict=False
         )
-        assert [c.fulfillment for c in judged.criteria] == [1.0, 0.5, 0.0]
-        assert judged.average_score == pytest.approx(human) == pytest.approx(1.5 / 2.5)
+        assert [c.fulfillment for c in evaluation.criteria] == [1.0, 0.5, 0.0]
+        assert evaluation.average_score == pytest.approx(human) == pytest.approx(1.5 / 2.5)
         prompt = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         assert "Does the report state that: Paris is the capital?" in prompt.system_prompt
         assert "Supporting Documents" not in prompt.system_prompt

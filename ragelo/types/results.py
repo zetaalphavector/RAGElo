@@ -65,7 +65,7 @@ class EvaluatorResult(BaseModel):
     )
     usage: SkipJsonSchema[LLMUsage | None] = Field(
         default=None,
-        description="The tokens the judging calls behind this result were billed for. A pairwise game adds up "
+        description="The tokens billed for the LLM calls behind this result. A pairwise game adds up "
         "both answer orders. Rubric generation and the evidence recall and citation quality checks are not counted.",
     )
 
