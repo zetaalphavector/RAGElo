@@ -240,13 +240,11 @@ class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
         cls,
         answer: Self | str,
         qid: str,
-        agent: str | None = None,
+        agent: str = "<no_agent>",
         metadata: dict[str, Any] | None = None,
     ) -> AgentAnswer:
         """Assembles an AgentAnswer object from a string or an AgentAnswer object."""
         if isinstance(answer, str):
-            if agent is None:
-                raise ValueError("agent must be provided if answer is a string")
             answer = cls(agent=agent, qid=qid, text=answer)
         answer.add_metadata(metadata)
         return answer

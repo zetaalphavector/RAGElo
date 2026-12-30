@@ -207,6 +207,17 @@ class TestAnswerEvaluator:
             assert isinstance(evaluation, AnswerEvaluatorResult)
             assert isinstance(evaluation.answer, answer_eval_format)
 
+    @pytest.mark.parametrize("text", ["Paris", ""])
+    def test_evaluate_an_answer_passed_as_text(self, llm_provider_mock, text):
+        evaluator = get_answer_evaluator(
+            "custom_prompt", llm_provider_mock, user_prompt="{{ query.query }} [{{ answer.text }}]"
+        )
+
+        result = evaluator.evaluate("What is the capital of France?", answer=text)
+
+        assert not result.failed
+        assert f"[{text}]" in llm_provider_mock.async_call_mocker.call_args.args[0].user_message
+
 
 class TestPairwiseAnswerEvaluator:
     def test_evaluate_single_game(
@@ -400,6 +411,24 @@ class TestBidirectionalPairwise:
             winner=winner,
         )
         return LLMResponseType(raw_answer=answer.model_dump_json(), parsed_answer=answer)
+
+    def test_two_answers_passed_as_text_keep_their_order(self, llm_provider_mock):
+        llm_provider_mock.async_call_mocker = AsyncMock(
+            side_effect=[self._make_pairwise_response("A"), self._make_pairwise_response("B")]
+        )
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+
+        result = evaluator.evaluate("What is the capital of France?", answer_a="Paris", answer_b="Lyon")
+
+        assert (result.agent_a, result.agent_b, result.winner) == ("answer_a", "answer_b", "A")
+
+    @pytest.mark.parametrize(
+        ("name", "answers", "missing"),
+        [("pairwise", {"answer": "Paris"}, "answer_a"), ("custom_prompt", {"answer_a": "Paris"}, "answer")],
+    )
+    def test_the_error_names_the_missing_argument(self, llm_provider_mock, name, answers, missing):
+        with pytest.raises(ValueError, match=f"`{missing}`"):
+            get_answer_evaluator(name, llm_provider_mock).evaluate("What is the capital of France?", **answers)
 
     @pytest.mark.parametrize("failing_order", [0, 1])
     def test_a_game_with_a_failed_answer_order_is_not_stored_and_is_evaluated_again(
