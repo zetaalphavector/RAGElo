@@ -30,6 +30,8 @@ Environment variables and providers:
 - The [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) (`--llm-provider-name vercel`) requires `AI_GATEWAY_API_KEY` and takes `creator/model` ids, e.g. `ragelo run-all ... --model anthropic/claude-haiku-4-5`.
 - [Jev](https://docs.typesafe.ai/introduction) is not an LLM. Reach it with `llm_provider="typesafe"`, TypeSafe's own API and SDK (`pip install 'ragelo[typesafe]'`, `TYPESAFE_API_KEY`), or with `llm_provider="vercel-jev"`, the Vercel AI Gateway (`AI_GATEWAY_API_KEY`). It answers typed questions with probabilities and writes no reasoning. It only works with the `jev`, `jev_rdnam`, `jev_pairwise`, `jev_rubric_pointwise`, `jev_rubric_pairwise` and `jev_rubric_coverage` evaluators, which store the most likely label plus `probabilities` and `confidence` on the usual answer formats:
   ```python
+  from ragelo import get_retrieval_evaluator
+
   evaluator = get_retrieval_evaluator("jev", llm_provider="typesafe")
   ```
   Two retrieval evaluators store a fractional score instead. `jev_rdnam` keeps Jev's expected grade, like RDNAM's annotator average. `jev` asks one yes/no question, whether the document would be used in a report on the topic of the user question, and stores the probability of a yes scaled to the top relevance grade. Pass `boolean_question=False` to score over the relevance grades and keep the most likely one. Both Jev providers ask up to `batch_size` (default 10) documents, answers or games of one query in a single request, which needs `n_processes` of at least that size to take effect and costs about 40% fewer tokens; `batch_size=1` turns it off.
@@ -54,11 +56,11 @@ result = evaluator.evaluate(
     query="What is the capital of France?", document="Lyon is the second largest city in France."
 )
 print(result.answer)
-# Output: RDNAMEvaluationAnswer(reasoning='...', score=1.0, intent_match=None, trustworthiness=None)
+# Output: answer_format='rdnam' reasoning='...' score=1.0 probabilities=None confidence=None intent_match=None trustworthiness=None
 print(result.answer.score)
 # Output: 1.0
 print(result.answer.model_dump_json())
-# Output: '{"reasoning": "...", "score": 1.0, "intent_match": null, "trustworthiness": null}'
+# Output: {"answer_format":"rdnam","reasoning":"...","score":1.0,"probabilities":null,"confidence":null,"intent_match":null,"trustworthiness":null}
 ```
 
 In most cases `result.answer` contains a `BaseModel` from Pydantic with the parsed judge response. For more details, check the [answer_formats.py](https://github.com/zetaalphavector/RAGElo/blob/master/ragelo/types/answer_formats.py) file. 
@@ -95,7 +97,7 @@ for doc in query.retrieved_docs.values():
     print(doc.did, doc.evaluations)
 ```
 
-This calls the same evaluation logic as `evaluate_experiment` but scoped to one query, making it suitable for incremental pipelines.
+This calls the same evaluation logic as `evaluate_experiment` but scoped to one query, making it suitable for incremental pipelines. A pairwise evaluator also creates the missing games between the answers of the query.
 
 ### 📝 Rubric-based evaluators
 
@@ -117,9 +119,9 @@ pointwise = get_answer_evaluator(
 pointwise.evaluate_all_evaluables(query)
 
 for agent, answer in query.answers.items():
-    print(agent, answer.evaluation.answer)
+    print(agent, answer.evaluations["rubric_pointwise"].answer)
 
-# Pairwise: compare pairs of answers on the generated rubric
+# Pairwise: compare pairs of answers on the generated rubric, for every query of an `Experiment` (see below)
 pairwise = get_answer_evaluator(
     "rubric_pairwise",
     llm_provider="openai",
@@ -129,7 +131,7 @@ pairwise = get_answer_evaluator(
 pairwise.evaluate_experiment(experiment)
 ```
 
-The rubric lives on the query (`query.rubric`), so it is saved with the experiment, can be reviewed or edited between runs, and is shared by every evaluator that grades against it, including the `rubric_coverage` retrieval evaluator. By default, criteria are binary. Use `graduated_scoring=True` (and optionally `max_score`, default 2) to score each criterion on a scale instead. Each judgment records which rubric it was made against, so editing one query's rubric re-evaluates that query and leaves the rest cached.
+The rubric lives on the query (`query.rubric`), so it is saved with the experiment, can be reviewed or edited between runs, and is shared by every evaluator that grades against it, including the `rubric_coverage` retrieval evaluator. By default, criteria are binary. Use `graduated_scoring=True` (and optionally `max_score`, by default 5 for `rubric_pointwise` and 2 for `rubric_coverage`) to score each criterion on a scale instead. Each judgment records which rubric it was made against, so editing one query's rubric re-evaluates that query and leaves the rest cached.
 
 The generator asks for supporting evidence per criterion by default, which the answer evaluators use for evidence recall; `with_evidence=False` drops it, and the `rubric_coverage` retrieval evaluator generates without it since documents are what it grades.
 
@@ -198,7 +200,7 @@ for criterion in experiment["q0"].rubric:
 
 When the LLM generates criteria it may optionally assign a **weight** (a positive float) to each criterion. Weights are normalized at scoring time so their absolute scale does not matter. If no weight is generated, all criteria are weighted equally.
 
-#### Graduated scoring (pointwise only)
+#### Graduated scoring (not for pairwise)
 
 By default the pointwise evaluator uses binary answers to each criterion (yes/no). However, it also supports **graduated scoring** with the `graduated_scoring` flag in the evaluator configuration:
 
@@ -215,7 +217,7 @@ Scores are normalized to `[0, 1]` via `score / max_score` before computing the w
 
 #### Built-in criteria: evidence recall & citation quality
 
-We also include two built-in criteria to evaluate `evidence_recall` (how many relevant snippets were included in the answer) and `citation_quality` (wether the answer is well supported with proper citations). They can be added to the rubric with the `evidence_recall` and `citation_quality` flags.
+We also include two built-in criteria to evaluate `evidence_recall` (how many relevant snippets were included in the answer) and `citation_quality` (whether the answer is well supported with proper citations). They can be added to the rubric with the `evidence_recall` and `citation_quality` flags.
 
 **Evidence recall** — checks how many expected evidence snippets appear in the answer:
 
@@ -248,7 +250,7 @@ The LLM identifies claims and citations; ratios (claims with citations, citation
 
 Both built-in criteria work with the pairwise evaluator as well — each agent is evaluated independently and the scores are compared to determine the winner.
 
-### � Evaluating multi-turn conversations
+### 💬 Evaluating multi-turn conversations
 
 All pairwise evaluators (`pairwise`, `domain_expert`, `custom_pairwise`, `rubric_pairwise`) support multi-turn conversations in addition to single-text answers. Instead of providing a plain text answer, pass a list of `ChatMessage` objects as the `conversation` parameter:
 
@@ -318,7 +320,7 @@ experiment.add_agent_answer("According to [1], Rio de Janeiro used to be the cap
 experiment.add_agent_answer("Paris is the capital of France, according to [2].", agent="agent1", query_id="q1")
 experiment.add_agent_answer("According to [3], Lyon is the second largest city in France. Meanwhile, Paris is its capital [2].", agent="agent2", query_id="q1")
 
-llm_provider = get_llm_provider("openai", model="gpt-4.1-nano")
+llm_provider = get_llm_provider("openai", model="gpt-6-luna")
 
 # Or use the Instructor provider to run evaluations against Anthropic Claude (requires pip install 'ragelo[instructor]' anthropic):
 # llm_provider = get_llm_provider("instructor", model="anthropic/claude-sonnet-4-20250514")
@@ -337,12 +339,22 @@ answer_evaluator.evaluate_experiment(experiment)
 # Run the ELO ranker to score the agents
 elo_ranker.run(experiment)
 # Output:
-    ------- Agents Elo Ratings -------
-    agent1         : 1035.7(±2.9)
-    agent2         : 961.3(±2.9)
+#   ------- Agents Elo Ratings -------
+#   agent1         : 1035.7(±2.9)
+#   agent2         : 961.3(±2.9)
 ```
 
-The experiment is save as a JSON in `ragelo_cache/experiment_name.json`. 
+The experiment is saved as a JSON in `ragelo_cache/experiment_name.json`. 
+
+If an LLM call fails, the other evaluations continue. `evaluate_experiment` shows a warning and returns the failed results. Run the evaluator again to retry only those:
+
+```python
+failures = answer_evaluator.evaluate_experiment(experiment)
+for failure in failures:
+    print(failure.qid, failure.exception)
+```
+
+The Elo ranker needs games that are already evaluated, and raises an error if there are none. To see the log messages, such as skipped CSV rows, call `ragelo.configure_logging()`.
 
 To get the evaluations as a table, with one row for each evaluation:
 
@@ -389,11 +401,11 @@ evaluator.evaluate_experiment(experiment)
 
 experiment.compare_retrieval("keyword", "hybrid", metrics=["nDCG@10", "R@50"])
 # Output:
-    --- Retrieval Comparison: keyword vs hybrid ---
-    delta and W/T/L read as hybrid minus keyword
-    Metric     keyword    hybrid     delta      W/T/L       p-value
-    nDCG@10    0.5231     0.6118     +0.0887    12/3/5      0.0312
-    R@50       0.7104     0.7815     +0.0711    10/7/3      0.0489
+#   --- Retrieval Comparison: keyword vs hybrid ---
+#   delta and W/T/L read as hybrid minus keyword
+#   Metric     keyword    hybrid     delta      W/T/L       p-value
+#   nDCG@10    0.5231     0.6118     +0.0887    12/3/5      0.0312
+#   R@50       0.7104     0.7815     +0.0711    10/7/3      0.0489
 ```
 
 The mapping key becomes the agent name. Documents are pooled by `did`, so a document both systems retrieve is evaluated once and the judgment serves both; systems searching different corpora must namespace their IDs. `run_retrievers` saves after every fetch and skips (query, retriever) pairs already pooled, so an interrupted run resumes where it stopped and adding a third system later only fetches what is new.
@@ -477,14 +489,15 @@ result = evaluator.evaluate(
     doc_metadata={"date": "04-03-1950"}, # Some metadata for the document
 )
 
-result.answer.model_dump_json(indent=2)
-# Output: 
-    '{
-        "relevance": 0,
-        "recency": 0,
-        "truthfulness": 0,
-        "reasoning": "The document is outdated and incorrect. Rio de Janeiro was the capital of Brazil until 1960 when it was changed to Brasília."
-    }'
+print(result.answer.model_dump_json(indent=2))
+# Output:
+# {
+#   "answer_format": "",
+#   "relevance": 0,
+#   "recency": 0,
+#   "truthfulness": 0,
+#   "reasoning": "The document is outdated and incorrect. Rio de Janeiro was the capital of Brazil until 1960 when it was changed to Brasília."
+# }
 ```
 Note that, in this example, we passed to the `evaluate` method two dictionaries with metadata for the query and the document. This metadata is injected into the prompt by matching their keys into the placeholders in the prompt (note the `document.metadata.date` and `query.metadata.today_date` templates.)
 
@@ -507,34 +520,44 @@ With `--show-results` enabled you will see outputs such as:
 Loaded 2 queries from .../tests/data/queries.csv
 Loaded 4 new documents from .../tests/data/documents.csv
 Loaded 4 answers from .../tests/data/answers.csv
-Evaluating Retrieved documents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4/4
-✅ Done!
 🔎 Query ID: 0
 📜 Document ID: 0
-Parsed Answer: Very relevant: The document directly answers the user question by stating that Brasília is the capital of Brazil.
+Parsed Answer: Score: 2
+Reasoning: The document directly answers the user question by stating that Brasília is the capital of Brazil.
 
 🔎 Query ID: 0
 📜 Document ID: 1
-Parsed Answer: Somewhat relevant: The document mentions a former capital of Brazil but does not provide the current capital.
+Parsed Answer: Score: 1
+Reasoning: The document mentions a former capital of Brazil but does not provide the current capital.
 
 🔎 Query ID: 1
 📜 Document ID: 2
-Parsed Answer: Very relevant: The document clearly states that Paris is the capital of France, directly answering the user question.
+Parsed Answer: Score: 2
+Reasoning: The document clearly states that Paris is the capital of France, directly answering the user question.
 
 🔎 Query ID: 1
 📜 Document ID: 3
-Parsed Answer: Not relevant: The document does not provide information about the capital of France.
+Parsed Answer: Score: 0
+Reasoning: The document does not provide information about the capital of France.
 
 Evaluating Retrieved documents 100% ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4/4  [ 0:00:02 < 0:00:00 , 2 it/s ]
 ✅ Done!
 Total evaluations: 4
 🔎 Query ID: 0
- agent1              🆚   agent2
-Parsed Answer: A
+👤 Agent A: agent1
+👤 Agent B: agent2
+Parsed Answer: Answer A Analysis: ...
+Answer B Analysis: ...
+Comparison Reasoning: ...
+Winner: agent1
 
 🔎 Query ID: 1
- agent1              🆚   agent2
-Parsed Answer: A
+👤 Agent A: agent1
+👤 Agent B: agent2
+Parsed Answer: Answer A Analysis: ...
+Answer B Analysis: ...
+Comparison Reasoning: ...
+Winner: agent1
 
 Evaluating Agent Answers 100% ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2/2  [ 0:00:09 < 0:00:00 , 0 it/s ]
 ✅ Done!
@@ -544,20 +567,24 @@ agent1         : 1033.0(±0.0)
 agent2         : 966.0(±0.0)
 ```
 
-By default, evaluations are persisted to `ragelo_cache/<experiment>.json` alongside incremental results in `ragelo_cache/<experiment>_results.jsonl`. Passing `--output-file` writes the experiment JSON (without evaluator traces) to a custom location.
+By default, the experiment is saved to `ragelo_cache/<experiment>.json`, and its evaluations to `ragelo_cache/<experiment>_results.jsonl`. With `--output-file`, both files go to the folder of that file. The path is relative to `--data-dir`.
 
 In this example, the output file is a JSON file with the experiment definition and tournament summary. It can be loaded directly as a new `Experiment` object:
 
 ```python
-experiment = Experiment.load("experiment", "experiment.json")
+from ragelo import Experiment
+
+experiment = Experiment.load("tutorial", "tests/data/tutorial.json")
 ```
 
-When running as a CLI, RAGElo expects the input files as CSV files. Specifically, it expects a csv file with the user queries, one with the documents retrieved by the retrieval system and one of the answers each agent produced. These files can be passed with the parameters `--queries_csv_file`, `--documents_csv_file` and `--answers_csv_file`, respectively, or directly as positional arguments.
+When running as a CLI, RAGElo expects the input files as CSV files. Specifically, it expects a csv file with the user queries, one with the documents retrieved by the retrieval system and one of the answers each agent produced. Pass these files as arguments, in this order.
 
-CSV columns and inference:
-- Queries: `qid`, `query` (infers `qid` if missing)
-- Documents: `qid`, `did`, `document` (infers `qid`/`did` if missing)
+CSV columns:
+- Queries: `qid`, `query`. Without `qid`, the ids are `query_0`, `query_1` and so on.
+- Documents: `qid`, `did`, `document`
 - Answers: `qid`, `agent`, `answer`
+
+The id columns can also have another common name, such as `query_id` or `document_id`.
 Extra columns are captured as metadata and available to prompts.
 
 Here are some examples of their expected formats:
@@ -592,7 +619,7 @@ qid,agent,answer
 While **RAGElo** can be used end-to-end (`run-all`), you can also drive individual CLI components.
 
 ### 📜 `retrieval-evaluator`
-The `retrieval-evaluator` tool annotates retrieved documents based on their relevance to the user query. This is done regardless of the answers provided by any Agent. As an example, for calling the `Reasoner` retrieval evaluator (reasoner only outputs the reasoning why a document is relevant or not) we can use:
+The `retrieval-evaluator` tool annotates retrieved documents based on their relevance to the user query. This is done regardless of the answers provided by any Agent. As an example, for calling the `Reasoner` retrieval evaluator (reasoner outputs a score and the reasoning why a document is relevant or not) we can use:
 
 ```bash
 ragelo retrieval-evaluator reasoner \
@@ -661,7 +688,7 @@ Concurrency and Rich output:
 Reproducibility tips:
 - Pairwise sampling (`n_games_per_query`) is randomized; persist experiment JSON/JSONL to stabilize comparisons.
 
-Evaluating retrieval metrics (optional):
+Evaluating retrieval metrics (optional, requires `pip install 'ragelo[eval]'`):
 ```python
 from ragelo import Experiment
 
@@ -675,7 +702,7 @@ exp.evaluate_retrieval(metrics=["Precision@10", "nDCG@10"], relevance_threshold=
 To install the development dependencies, download the repository and run the following:
 
 ```bash
-git clone https://github.com/zeta-alpha/ragelo && cd ragelo
+git clone https://github.com/zetaalphavector/RAGElo && cd RAGElo
 uv pip install -e '.[dev]'
 ```
 
