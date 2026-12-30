@@ -81,12 +81,10 @@ class SubtopicJudgment(Protocol):
 
 
 class EvaluationAnswer(BaseModel):
-    """Base class for LLM-generated evaluation content (without metadata).
+    """Base class of the judge's answers.
 
-    `answer_format` tags the concrete format so that the unions on `EvaluatorResult` subclasses
-    can be discriminated instead of inferred from which fields happen to validate. It is hidden
-    from the JSON schema, so the LLM is never asked for it, and defaults to empty on formats
-    defined outside the library, which fall back to structural matching on load.
+    `EvaluatorResult` uses the format in `answer_format` to decide which class to load. `answer_format` may
+    be empty in a custom answer format that extends this class directly.
     """
 
     answer_format: SkipJsonSchema[str] = ""

@@ -19,7 +19,6 @@ from ragelo.types.answer_formats import (
 )
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
-from ragelo.types.evaluator_utils import answer_format_for
 from ragelo.types.types import AnswerEvaluatorTypes, result_type_registry
 from ragelo.utils import call_async_fn, describe_exception, get_placeholders_and_tags, warn_ignored_arguments
 
@@ -298,9 +297,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             if isinstance(schema, type):
                 return schema
             return None
-        if self.config.result_type:
-            return self.config.result_type
-        return answer_format_for(self, BaseAnswerEvaluator)
+        return self.answer_format
 
     def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
         return list(query.answers.values())

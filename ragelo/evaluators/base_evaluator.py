@@ -10,10 +10,11 @@ from collections.abc import AsyncIterator, Callable, Sequence
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from jinja2 import Template
-from pydantic import BaseModel, create_model
+from pydantic import BaseModel
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.presenters import render_failed_evaluations
+from ragelo.types.answer_formats import EvaluationAnswer
 from ragelo.types.configurations import BaseEvaluatorConfig
 from ragelo.types.evaluables import Evaluable
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
@@ -40,15 +41,12 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     user_prompt: Template
     evaluable_name: str = "Evaluable"
     result_type: type[T_Result]
+    answer_format: type[EvaluationAnswer]
 
     def __init__(self, config: T_Config, llm_provider: BaseLLMProvider):
         self.config = config
         if config.result_type:
-            self.result_type = create_model(
-                config.result_type.__name__, answer=(config.result_type, ...), __base__=self.result_type
-            )
-        elif not hasattr(self, "result_type"):
-            raise ValueError(f"Result format not set for evaluator {self.config.evaluator_name}")
+            self.answer_format = config.result_type
         self.llm_provider = llm_provider
         if isinstance(config.system_prompt, Template):
             self.system_prompt = config.system_prompt

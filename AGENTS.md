@@ -219,7 +219,7 @@ class MyEvaluationAnswer(EvaluationAnswer):
     custom_field: str
 ```
 
-If a custom answer format is defined, a matching result type may also be needed in `ragelo/types/results.py`.
+Set it as `answer_format` on the evaluator. If its evaluations must load as this class, give it its own `answer_format` tag and add it to `answer_formats` on the result class in `ragelo/types/results.py`. Otherwise they load as the closest built-in format, with the extra fields as attributes.
 
 ### Step 4: Implement the evaluator
 
@@ -240,7 +240,7 @@ class MyEvaluator(BaseRetrievalEvaluator):
 | `system_prompt` / `user_prompt` | Always — defines the evaluator's behavior |
 | `_build_message()` | You need to inject extra context into templates (e.g., config fields) |
 | `_process_answer()` | You need post-processing of LLM output (e.g., aggregation, score normalization) |
-| `result_type` | You use a custom answer format |
+| `answer_format` | You use a custom answer format |
 | `evaluate_async()` | Almost never — the base class handles LLM calls, caching, and error handling |
 
 For answer evaluators, the equivalent pairwise method is `_build_message_pairwise()`.

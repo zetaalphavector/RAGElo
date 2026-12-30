@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, TypeVar
+from contextlib import suppress
+from functools import lru_cache
+from typing import Any, ClassVar, Literal, TypeVar
 
-from pydantic import BaseModel, Field, ValidationError, computed_field, field_serializer, model_validator
+from pydantic import BaseModel, Field, ValidationError, computed_field, create_model, field_serializer, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from ragelo.types.answer_formats import (
@@ -18,29 +20,20 @@ from ragelo.types.answer_formats import (
 from ragelo.types.formats import LLMUsage
 
 
-def _resolve_legacy_answer(data: Any, members: tuple[type[EvaluationAnswer], ...]) -> Any:
-    """Tag a serialized answer written before `answer_format` existed.
+def _load_as(answer_format: type[EvaluationAnswer], answer: dict[str, Any]) -> EvaluationAnswer:
+    """Builds an answer and keeps its extra fields.
 
-    Tagged payloads are handed to the discriminated union untouched. Untagged ones are matched
-    structurally against `members`, which must therefore be ordered most-constrained first: a
-    format that declares a superset of another's fields would otherwise validate as the looser one
-    and lose the surplus. Formats defined outside the library carry no tag and simply do not match,
-    leaving the payload for the field annotation to coerce.
+    Extra fields come from a custom format. The class of that format is not known when a file is loaded.
     """
-    if not isinstance(data, dict) or data.get("answer") is None:
-        return data
-    answer_data = data["answer"]
-    if not isinstance(answer_data, dict) or isinstance(answer_data, BaseModel):
-        return data
-    if answer_data.get("answer_format"):
-        return data
-    for member in members:
-        try:
-            data["answer"] = member.model_validate(answer_data)
-        except ValidationError:
-            continue
-        break
-    return data
+    fields = {name: value for name, value in answer.items() if name not in answer_format.model_computed_fields}
+    if fields.keys() <= answer_format.model_fields.keys():
+        return answer_format.model_validate(fields)
+    return _allow_extra_fields(answer_format).model_validate(fields)
+
+
+@lru_cache
+def _allow_extra_fields(answer_format: type[EvaluationAnswer]) -> type[EvaluationAnswer]:
+    return create_model(answer_format.__name__, __base__=answer_format, __cls_kwargs__={"extra": "allow"})
 
 
 class EvaluatorResult(BaseModel):
@@ -51,6 +44,8 @@ class EvaluatorResult(BaseModel):
         exception Optional[str]: Any exception captured during evaluation.
         answer: The LLM-generated evaluation content (without metadata).
     """
+
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = ()
 
     qid: SkipJsonSchema[str] = Field(description="The query ID to which the result corresponds.")
     evaluator_name: SkipJsonSchema[str] = Field(description="The name of the evaluator that produced this result.")
@@ -73,6 +68,21 @@ class EvaluatorResult(BaseModel):
     def failed(self) -> bool:
         return self.exception is not None or self.answer is None
 
+    @field_validator("answer", mode="before")
+    @classmethod
+    def load_answer(cls, answer: Any) -> Any:
+        """Builds the answer from saved fields."""
+        if not isinstance(answer, dict):
+            return answer
+        name = answer.get("answer_format")
+        for answer_format in cls.answer_formats:
+            if name == answer_format.model_fields["answer_format"].default:
+                return _load_as(answer_format, answer)
+            if name is None:
+                with suppress(ValidationError):
+                    return _load_as(answer_format, answer)
+        return _load_as(EvaluationAnswer, answer)
+
     @field_serializer("answer")
     def serialize_answer(self, answer: EvaluationAnswer | None, _info) -> dict[str, Any] | None:
         """Serialize the answer field using its actual runtime type, not the base type."""
@@ -93,14 +103,10 @@ class RetrievalEvaluatorResult(EvaluatorResult):
     """
 
     did: SkipJsonSchema[str] = Field(description="The document ID to which the result corresponds.")
-    answer: (
-        Annotated[RetrievalEvaluationAnswer | RubricCoverageAnswerFormat, Field(discriminator="answer_format")] | None
-    ) = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricCoverageAnswerFormat, RetrievalEvaluationAnswer))
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
+        RetrievalEvaluationAnswer,
+        RubricCoverageAnswerFormat,
+    )
 
     @property
     def score(self) -> float | int | None:
@@ -130,14 +136,10 @@ class AnswerEvaluatorResult(EvaluatorResult):
     """
 
     agent: SkipJsonSchema[str] = Field(description="The agent that provided the answer.")
-    answer: (
-        Annotated[AnswerEvaluationAnswer | RubricPointwiseAnswerFormat, Field(discriminator="answer_format")] | None
-    ) = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricPointwiseAnswerFormat, AnswerEvaluationAnswer))
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
+        RubricPointwiseAnswerFormat,
+        AnswerEvaluationAnswer,
+    )
 
     @property
     def score(self) -> int | None:
@@ -170,16 +172,10 @@ class PairwiseGameEvaluatorResult(EvaluatorResult):
 
     agent_a: SkipJsonSchema[str]
     agent_b: SkipJsonSchema[str]
-    answer: Annotated[PairwiseEvaluationAnswer | RubricAnswerFormat, Field(discriminator="answer_format")] | None = (
-        None
-    )
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (RubricAnswerFormat, PairwiseEvaluationAnswer)
+    answer: PairwiseEvaluationAnswer | RubricAnswerFormat | None = None
     a_vs_b_result: PairwiseGameEvaluatorResult | None = None
     b_vs_a_result: PairwiseGameEvaluatorResult | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricAnswerFormat, PairwiseEvaluationAnswer))
 
     @property
     def answer_a_analysis(self) -> str | None:
@@ -280,12 +276,7 @@ class RetrievalComparisonResult(BaseModel):
 class RDNAMEvaluatorResult(RetrievalEvaluatorResult):
     """Specialized retrieval result for RDNAM (answer is typically RDNAMEvaluationAnswer)."""
 
-    answer: RDNAMEvaluationAnswer | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RDNAMEvaluationAnswer,))
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (RDNAMEvaluationAnswer,)
 
     @property
     def intent_match(self) -> float | None:

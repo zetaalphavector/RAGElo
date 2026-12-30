@@ -6,7 +6,7 @@ from typing import Any, ClassVar
 from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
 
-from ragelo.types.answer_formats import RubricAnswerFormat, RubricPointwiseAnswerFormat
+from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RubricAnswerFormat, RubricPointwiseAnswerFormat
 from ragelo.types.configurations.base_configs import BaseEvaluatorConfig
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.evaluables import Document
@@ -99,6 +99,10 @@ class CustomPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
             "User prompt to use for the evaluator. Should contain at least a {{ query.query }}, a "
             "{{ game.agent_a_answer.text }}, and a {{ game.agent_b_answer.text }} placeholder."
         )
+    )
+    result_type: type[PairwiseEvaluationAnswer] | None = Field(
+        default=None,
+        description="A custom answer format. It must extend PairwiseEvaluationAnswer.",
     )
 
 

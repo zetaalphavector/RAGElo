@@ -16,7 +16,6 @@ from ragelo.types import LLMInputPrompt, Query, RetrievalEvaluatorResult
 from ragelo.types.answer_formats import EvaluationAnswer, RetrievalEvaluationAnswer
 from ragelo.types.configurations import BaseRetrievalEvaluatorConfig
 from ragelo.types.evaluables import Document, Evaluable
-from ragelo.types.evaluator_utils import answer_format_for
 from ragelo.types.types import RetrievalEvaluatorTypes, result_type_registry
 from ragelo.utils import call_async_fn, describe_exception, warn_ignored_arguments
 
@@ -139,9 +138,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         schema = prompt.llm_response_schema or self.config.llm_response_schema
         if isinstance(schema, type) and issubclass(schema, BaseModel):
             return schema
-        if self.config.result_type:
-            return self.config.result_type
-        return answer_format_for(self, BaseRetrievalEvaluator)
+        return self.answer_format
 
     def _build_message(self, query: Query, document: Document) -> LLMInputPrompt:
         context = self._prompt_context(query, document)

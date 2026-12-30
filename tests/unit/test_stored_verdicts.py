@@ -4,12 +4,18 @@ import re
 from typing import get_origin
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from ragelo import Experiment, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.evaluators.base_evaluator import BaseEvaluator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
-from ragelo.types.answer_formats import Criterion
+from ragelo.types.answer_formats import (
+    AnswerEvaluationAnswer,
+    Criterion,
+    EvaluationAnswer,
+    PairwiseEvaluationAnswer,
+    RetrievalEvaluationAnswer,
+)
 from ragelo.types.configurations import OllamaConfiguration
 from ragelo.types.evaluables import AgentAnswer
 from ragelo.types.formats import LLMResponseType
@@ -271,3 +277,60 @@ def test_an_answer_replaced_before_a_reload_is_evaluated_again(experiment_config
     make_evaluator(name, judge).evaluate_experiment(reopened)
     assert judge.prompts and all("A new answer." in prompt for prompt in judge.prompts)
     assert any("second" in verdict for verdict in verdicts(reopened, "0"))
+
+
+class Tone(EvaluationAnswer):
+    tone: str
+    polite: bool
+
+
+class DocumentTone(RetrievalEvaluationAnswer):
+    tone: str
+    score: int
+
+
+class AnswerTone(AnswerEvaluationAnswer):
+    tone: str
+
+
+class GameTone(PairwiseEvaluationAnswer):
+    tone: str
+
+
+DOCUMENT_PROMPT = "{{ query.query }} {{ document.text }}"
+ANSWER_PROMPT = "{{ query.query }} {{ answer.text }}"
+GAME_PROMPT = "{{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
+
+
+@pytest.mark.parametrize(
+    ("get_evaluator", "name", "prompt", "answer_format", "loaded_format"),
+    [
+        (get_retrieval_evaluator, "custom_prompt", DOCUMENT_PROMPT, Tone, EvaluationAnswer),
+        (get_retrieval_evaluator, "custom_prompt", DOCUMENT_PROMPT, DocumentTone, RetrievalEvaluationAnswer),
+        (get_answer_evaluator, "custom_prompt", ANSWER_PROMPT, Tone, EvaluationAnswer),
+        (get_answer_evaluator, "custom_prompt", ANSWER_PROMPT, AnswerTone, AnswerEvaluationAnswer),
+        (get_answer_evaluator, "custom_pairwise", GAME_PROMPT, GameTone, PairwiseEvaluationAnswer),
+    ],
+)
+def test_a_custom_format_keeps_its_fields_after_a_reload(
+    experiment_config, get_evaluator, name, prompt, answer_format, loaded_format
+):
+    experiment = Experiment(**experiment_config)
+    evaluator = get_evaluator(name, Judge("warm"), user_prompt=prompt, result_type=answer_format)
+    assert evaluator.evaluate_experiment(experiment) == []
+
+    reopened = Experiment(**experiment_config)
+
+    assert verdicts(experiment, "0")
+    assert verdicts(reopened, "0") == verdicts(experiment, "0")
+    answers = [e.answer for item in items(reopened["0"]) for e in item.evaluations.values()]
+    assert all(isinstance(answer, loaded_format) and answer.tone == "warm" for answer in answers)
+    assert reopened["0"].get_qrels() == experiment["0"].get_qrels()
+    judge = Judge("cold")
+    get_evaluator(name, judge, user_prompt=prompt, result_type=answer_format).evaluate_experiment(reopened)
+    assert judge.calls == 0
+
+
+def test_a_custom_format_for_games_needs_a_winner():
+    with pytest.raises(ValidationError, match="PairwiseEvaluationAnswer"):
+        get_answer_evaluator("custom_pairwise", Judge("warm"), user_prompt=GAME_PROMPT, result_type=Tone)

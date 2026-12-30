@@ -1111,6 +1111,13 @@ class TestExperimentSerialization:
 
         assert isinstance(reloaded.answer, expected)
 
+    def test_reloads_a_relevance_score_saved_before_the_discriminator_existed(self):
+        reloaded = RetrievalEvaluatorResult.model_validate(
+            {"qid": "0", "did": "0", "evaluator_name": "reasoner", "answer": {"reasoning": "r", "score": 2}}
+        )
+
+        assert isinstance(reloaded.answer, RetrievalEvaluationAnswer)
+
     def test_round_trip_rubric_pointwise_evaluation(self):
         """A rubric answer must not reload as the base AnswerEvaluationAnswer.
 

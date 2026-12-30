@@ -63,14 +63,12 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
 
     result_type: type[EvaluationAnswer] | None = Field(
         default=None,
-        description=(
-            "Override the result type that the Evaluator will return. Most evaluators have a default result type."
-        ),
+        description="A custom answer format. The LLM answer will contain these fields in the `answer` of each result.",
     )
 
     llm_response_schema: type[BaseModel] | dict[str, Any] | None = Field(
         default=None,
-        description="The response schema for the LLM. Overrides the default schema derived from result_type.",
+        description="The response schema for the LLM. Overrides the schema of the answer format.",
     )
 
     @field_validator("system_prompt", "user_prompt", mode="before")

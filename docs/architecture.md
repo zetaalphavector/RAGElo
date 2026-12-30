@@ -32,7 +32,7 @@ flowchart TB
         retrieval["BaseRetrievalEvaluator<br/>reasoner · domain_expert · RDNAM<br/>few_shot · custom_prompt · rubric_coverage"]
         answer["BaseAnswerEvaluator<br/>pairwise · rubric_pointwise<br/>rubric_pairwise · custom_prompt"]
         format["answer_format<br/>the schema asked of the LLM"]
-        stored["Document.evaluations keyed by evaluator name<br/>EvaluatorResult.answer<br/>discriminated by the answer_format tag"]
+        stored["Document.evaluations keyed by evaluator name<br/>EvaluatorResult.answer<br/>loaded by the answer_format tag"]
         retrieval --> format
         answer --> format
         retrieval --> stored
@@ -69,8 +69,8 @@ flowchart TB
 | generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any evaluation starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
 | inputs → judgment | `EvaluatorResult.fingerprint` | A judgment is only valid for the inputs behind it. The fingerprint is a hash of the prompts, the response schema, the model, the rubric and the built-in criteria. A run evaluates again only what has another fingerprint. Documents in the prompt count too: if new documents enter the prompt of a game, that game is evaluated again. |
 | judgment → storage slot | `Query.add_evaluation` | An evaluable keeps one judgment per evaluator. A judgment with the same fingerprint replaces the stored one only with `force=True`. The results file keeps the older ones too, and a reload takes the last one. A judgment without a fingerprint comes from a version before 0.8.0, and is reused. A failed judgment never replaces another one. |
-| judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so its `answer` union says what it can *store*. Deriving the request schema from that union's first member would let a reordering change what the LLM is asked for. |
-| judge → storage | the `answer_format` tag plus `Field(discriminator=...)` | Structural matching cannot separate formats where one declares a superset of another's fields, and it fails silently by dropping the surplus. |
+| judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so it cannot say what one judge asks for. `result_type` in the config replaces `answer_format`. |
+| judge → storage | the `answer_format` tag plus `EvaluatorResult.answer_formats` | Structural matching cannot separate formats where one declares a superset of another's fields. A custom format has the tag of the format it extends, or an empty one. Its class is unknown when a file is loaded, so the answer loads as the closest built-in format and keeps the extra fields as attributes. |
 | judgment → measure | `GradedJudgment` / `SubtopicJudgment` | The metrics layer asks a judgment what it contributes. A judge with a new payload needs no change in `get_qrels` or `get_rubric_qrels`. |
 | judgment → aggregate | computed fields on the rubric answer formats | `average_score`, `agent_a_wins`, `winner` and `margin` are pure functions of the per-criterion verdicts, so a judge cannot store an aggregate that contradicts the criteria it recorded. They still serialize, so consumers read them as before. |
 
