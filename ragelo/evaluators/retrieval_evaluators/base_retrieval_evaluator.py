@@ -146,23 +146,6 @@ class RetrievalEvaluatorFactory:
         return inner_wrapper
 
     @classmethod
-    def get_evaluator_result_type(cls, evaluator_name: RetrievalEvaluatorTypes) -> type[RetrievalEvaluatorResult]:
-        """Gets the retrieval evaluator result type for a specific evaluator type.
-
-        Args:
-            evaluator_name (RetrievalEvaluatorTypes): The name of the evaluator.
-
-        Returns:
-            type: The retrieval evaluator result type for the evaluator.
-        """
-        if evaluator_name not in cls.registry:
-            raise ValueError(
-                f"Unknown retrieval evaluator {evaluator_name}\nValid options are {list(cls.registry.keys())}"
-            )
-        evaluator_class = cls.registry[evaluator_name]
-        return evaluator_class.result_type
-
-    @classmethod
     def create(
         cls,
         evaluator_name: RetrievalEvaluatorTypes,
@@ -170,10 +153,6 @@ class RetrievalEvaluatorFactory:
         config: BaseRetrievalEvaluatorConfig | None = None,
         **kwargs,
     ) -> BaseRetrievalEvaluator:
-        if evaluator_name not in cls.registry:
-            raise ValueError(
-                f"Unknown retrieval evaluator {evaluator_name}\nValid options are {list(cls.registry.keys())}"
-            )
         if isinstance(llm_provider, str):
             provider_kwargs, kwargs = split_llm_provider_kwargs(llm_provider, kwargs)
             llm_provider_instance = get_llm_provider(llm_provider, **provider_kwargs)
@@ -197,35 +176,9 @@ def get_retrieval_evaluator(
         if config is None:
             raise ValueError("Either the evaluator_name or a config object must be provided")
         evaluator_name = config.evaluator_name
-    if isinstance(evaluator_name, str):
-        try:
-            evaluator_name = RetrievalEvaluatorTypes(evaluator_name)
-        except ValueError:
-            raise ValueError(f"Unknown retrieval evaluator {evaluator_name}")
-    if evaluator_name is None:
-        raise ValueError("The evaluator_name must be provided")
     return RetrievalEvaluatorFactory.create(
-        evaluator_name,
+        RetrievalEvaluatorTypes(evaluator_name),
         llm_provider=llm_provider,
         config=config,
         **kwargs,
     )
-
-
-def get_retrieval_evaluator_result_type(
-    evaluator_name: RetrievalEvaluatorTypes | str,
-) -> type[RetrievalEvaluatorResult]:
-    """Gets the retrieval evaluator result type for a specific evaluator type.
-
-    Args:
-        evaluator_name (RetrievalEvaluatorTypes | str): The name of the retrieval evaluator.
-
-    Returns:
-        type: The retrieval evaluator result type for the evaluator.
-    """
-    if isinstance(evaluator_name, str):
-        try:
-            evaluator_name = RetrievalEvaluatorTypes(evaluator_name)
-        except ValueError:
-            raise ValueError(f"Unknown retrieval evaluator {evaluator_name}")
-    return RetrievalEvaluatorFactory.get_evaluator_result_type(evaluator_name)

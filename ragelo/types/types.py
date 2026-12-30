@@ -5,6 +5,10 @@ class StrEnum(str, Enum):
     def __str__(self):
         return self.value
 
+    @classmethod
+    def _missing_(cls, value):
+        raise ValueError(f"{value!r} is not one of the {cls.__name__}: {', '.join(cls)}")
+
 
 result_type_registry: dict[str, type] = {}
 

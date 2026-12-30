@@ -529,13 +529,8 @@ class Experiment:
         flat_measures = [m for m in measures if not is_coverage_measure(m)]
         coverage_measures = [m for m in measures if is_coverage_measure(m)]
 
-        qrels = self.get_qrels(
-            relevance_threshold=relevance_threshold,
-            retrieval_evaluator_name=retrieval_evaluator_name,
-        )
-        rubric_qrels = (
-            self.get_rubric_qrels(retrieval_evaluator_name=retrieval_evaluator_name) if coverage_measures else []
-        )
+        qrels = self.__get_scored_qrels(relevance_threshold, retrieval_evaluator_name) if flat_measures else {}
+        rubric_qrels = self.__get_scored_rubric_qrels(retrieval_evaluator_name) if coverage_measures else []
         runs = self.get_runs()
         results = {}
         for agent, run in runs.items():
@@ -588,21 +583,10 @@ class Experiment:
             known = sorted({agent for query in self for agent in query.retrieval_systems})
             raise ValueError(f"No retrieved documents for {', '.join(unknown)}. Agents with runs: {known}")
 
-        qrels: dict[str, dict[str, float]] = {}
-        flat_qids: set[str] = set()
-        if flat_measures:
-            qrels = self.get_qrels(
-                relevance_threshold=relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name
-            )
-            flat_qids = {qid for qid, judgements in qrels.items() if judgements}
-            if not flat_qids:
-                raise ValueError("No query has an evaluated document. Run a retrieval evaluator first.")
-        rubric_qrels = (
-            self.get_rubric_qrels(retrieval_evaluator_name=retrieval_evaluator_name) if coverage_measures else []
-        )
+        qrels = self.__get_scored_qrels(relevance_threshold, retrieval_evaluator_name) if flat_measures else {}
+        rubric_qrels = self.__get_scored_rubric_qrels(retrieval_evaluator_name) if coverage_measures else []
+        flat_qids = {qid for qid, judgments in qrels.items() if judgments}
         coverage_qids = {qrel.query_id for qrel in rubric_qrels}
-        if coverage_measures and not coverage_qids:
-            raise ValueError("No query has rubric judgements. Run a rubric_coverage evaluator first.")
 
         per_agent: dict[str, dict[str, dict[str, float]]] = {}
         for agent in (agent_a, agent_b):
@@ -627,6 +611,39 @@ class Experiment:
         result = RetrievalComparisonResult(agent_a=agent_a, agent_b=agent_b, metrics=comparisons)
         render_retrieval_comparison(result, self.rich_print)
         return result
+
+    def __get_scored_qrels(
+        self, relevance_threshold: int, retrieval_evaluator_name: str | None
+    ) -> dict[str, dict[str, float]]:
+        qrels = self.get_qrels(relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name)
+        self.__check_evaluator("relevance", retrieval_evaluator_name, has_scores=any(qrels.values()))
+        return qrels
+
+    def __get_scored_rubric_qrels(self, retrieval_evaluator_name: str | None) -> list[Qrel]:
+        qrels = self.get_rubric_qrels(retrieval_evaluator_name)
+        self.__check_evaluator("subtopics", retrieval_evaluator_name, has_scores=bool(qrels))
+        return qrels
+
+    def __check_evaluator(self, score: str, retrieval_evaluator_name: str | None, has_scores: bool) -> None:
+        """Raises an error if the metrics would be 0 without a reason.
+
+        Args:
+            score: The method of an answer that the metrics need.
+            retrieval_evaluator_name: The evaluator to use, or None for any.
+            has_scores: Whether there is anything to calculate the metrics with.
+        """
+        names = {
+            name
+            for query in self
+            for document in query.retrieved_docs.values()
+            for name, evaluation in document.evaluations.items()
+            if callable(getattr(evaluation.answer, score, None))
+        }
+        if not has_scores or not names or retrieval_evaluator_name not in (None, *names):
+            raise ValueError(
+                f"No document has {score} scores from {retrieval_evaluator_name or 'a retrieval evaluator'}. "
+                f"Evaluators with such scores: {', '.join(sorted(names)) or 'none'}."
+            )
 
     def get_rubric_qrels(
         self,

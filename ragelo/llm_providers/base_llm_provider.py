@@ -79,8 +79,6 @@ class LLMProviderFactory:
         **kwargs,
     ) -> BaseLLMProvider:
         """Creates a new LLM provider"""
-        if name not in cls.registry:
-            raise ValueError(f"LLM provider {name} not found")
         if config is None:
             class_ = cls.registry[name]
             type_config = class_.get_config_class()
@@ -113,6 +111,4 @@ def get_llm_provider(
     **kwargs,
 ) -> BaseLLMProvider:
     """Creates a new LLM provider"""
-    if isinstance(name, str):
-        name = LLMProviderTypes(name)
-    return LLMProviderFactory.create(name, config, **kwargs)
+    return LLMProviderFactory.create(LLMProviderTypes(name), config, **kwargs)

@@ -83,8 +83,6 @@ class AgentRankerFactory:
         config: AgentRankerConfig | None = None,
         **kwargs,
     ) -> AgentRanker[Any]:
-        if ranker_name not in cls.registry:
-            raise ValueError(f"Unknown Agent Ranker {ranker_name}")
         if config is None:
             config_class = cls.registry[ranker_name].get_config_class()
             warn_ignored_arguments(f"The {ranker_name} agent ranker", config_class, kwargs)
@@ -101,6 +99,4 @@ def get_agent_ranker(
         if config is None:
             raise ValueError("Either ranker_name or config should be provided")
         ranker_name = config.ranker_name
-    if isinstance(ranker_name, str):
-        ranker_name = AgentRankerTypes(ranker_name)
-    return AgentRankerFactory.create(ranker_name, config, **kwargs)
+    return AgentRankerFactory.create(AgentRankerTypes(ranker_name), config, **kwargs)

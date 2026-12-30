@@ -344,25 +344,6 @@ class AnswerEvaluatorFactory:
         return inner_wrapper
 
     @classmethod
-    def get_evaluator_result_type(
-        cls, evaluator_name: AnswerEvaluatorTypes
-    ) -> type[AnswerEvaluatorResult | PairwiseGameEvaluatorResult]:
-        """Gets the answer evaluator result type for a specific evaluator type.
-
-        Args:
-            evaluator_name (AnswerEvaluatorTypes): The name of the evaluator.
-
-        Returns:
-            type: The answer evaluator result type for the evaluator.
-        """
-        if evaluator_name not in cls.registry:
-            raise ValueError(
-                f"Unknown answer evaluator {evaluator_name}\nValid options are {list(cls.registry.keys())}"
-            )
-        evaluator_class = cls.registry[evaluator_name]
-        return evaluator_class.result_type  # type: ignore
-
-    @classmethod
     def create(
         cls,
         evaluator_name: AnswerEvaluatorTypes,
@@ -370,10 +351,6 @@ class AnswerEvaluatorFactory:
         config: BaseAnswerEvaluatorConfig | None = None,
         **kwargs,
     ) -> BaseAnswerEvaluator:
-        if evaluator_name not in cls.registry:
-            raise ValueError(
-                f"Unknown answer evaluator {evaluator_name}\nValid options are {list(cls.registry.keys())}"
-            )
         if isinstance(llm_provider, str):
             provider_kwargs, kwargs = split_llm_provider_kwargs(llm_provider, kwargs)
             llm_provider_instance = get_llm_provider(llm_provider, **provider_kwargs)
@@ -406,35 +383,9 @@ def get_answer_evaluator(
         if config is None:
             raise ValueError("Either the evaluator_name or a config object must be provided")
         evaluator_name = config.evaluator_name
-    if isinstance(evaluator_name, str):
-        try:
-            evaluator_name = AnswerEvaluatorTypes(evaluator_name)
-        except ValueError:
-            raise ValueError(f"Unknown answer evaluator {evaluator_name}")
-    if evaluator_name is None:
-        raise ValueError("The evaluator_name must be provided")
     return AnswerEvaluatorFactory.create(
-        evaluator_name,
+        AnswerEvaluatorTypes(evaluator_name),
         llm_provider=llm_provider,
         config=config,
         **kwargs,
     )
-
-
-def get_answer_evaluator_result_type(
-    evaluator_name: AnswerEvaluatorTypes | str,
-) -> type[AnswerEvaluatorResult | PairwiseGameEvaluatorResult]:
-    """Gets the answer evaluator result type for a specific evaluator type.
-
-    Args:
-        evaluator_name (AnswerEvaluatorTypes | str): The name of the answer evaluator.
-
-    Returns:
-        type: The answer evaluator result type for the evaluator.
-    """
-    if isinstance(evaluator_name, str):
-        try:
-            evaluator_name = AnswerEvaluatorTypes(evaluator_name)
-        except ValueError:
-            raise ValueError(f"Unknown answer evaluator {evaluator_name}")
-    return AnswerEvaluatorFactory.get_evaluator_result_type(evaluator_name)

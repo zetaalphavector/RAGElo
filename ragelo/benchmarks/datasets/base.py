@@ -120,8 +120,4 @@ class DatasetFactory:
 def get_dataset(
     dataset_name: BenchmarkDatasetTypes | str, config: BenchmarkDatasetConfig | None = None, **kwargs: Any
 ) -> Dataset[Any, Any]:
-    try:
-        dataset_name = BenchmarkDatasetTypes(dataset_name)
-    except ValueError:
-        raise ValueError(f"Unknown dataset {dataset_name}")
-    return DatasetFactory.create(dataset_name, config=config, **kwargs)
+    return DatasetFactory.create(BenchmarkDatasetTypes(dataset_name), config=config, **kwargs)

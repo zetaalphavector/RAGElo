@@ -2,6 +2,7 @@ import json
 import os
 import shutil
 from collections.abc import Mapping
+from functools import partial
 
 import pytest
 
@@ -567,6 +568,22 @@ class TestExperiment:
 
         results = experiment.evaluate_retrieval(metrics=["StRecall@10"], relevance_threshold=0)
         assert results["agent1"]["StRecall@10"] == 0.0
+
+    @pytest.mark.parametrize("metric", ["P@10", "StRecall@10"])
+    @pytest.mark.parametrize("name", ["reasonr", "RDNAM", None])
+    def test_metrics_without_scores_are_an_error(self, experiment, metric, name):
+        pytest.importorskip("pyndeval")
+        query = experiment["0"]
+        query.rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        for agent in ("agent1", "agent2"):
+            query.retrieved_docs["0"].add_retrieved_by(agent)
+        if name:
+            self._score_document(experiment, "0", 2, "reasoner")
+
+        for calculate in (experiment.evaluate_retrieval, partial(experiment.compare_retrieval, "agent1", "agent2")):
+            with pytest.raises(ValueError, match=name or "a retrieval evaluator") as error:
+                calculate(metrics=[metric], retrieval_evaluator_name=name)
+            assert ("such scores: reasoner" in str(error.value)) == (name is not None and metric == "P@10")
 
     def test_add_retrieval_evaluation(self, experiment, retrieval_evaluation, caplog):
         """Test adding retrieval evaluation"""
