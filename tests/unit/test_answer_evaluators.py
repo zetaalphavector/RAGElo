@@ -423,6 +423,22 @@ class TestBidirectionalPairwise:
         assert (result.agent_a, result.agent_b, result.winner) == ("answer_a", "answer_b", "A")
 
     @pytest.mark.parametrize(
+        ("winners", "expected"), [(("A", "B"), "alpha"), (("B", "A"), "zeta"), (("A", "A"), None)]
+    )
+    def test_the_winning_agent_does_not_depend_on_the_order_of_the_call(self, llm_provider_mock, winners, expected):
+        llm_provider_mock.async_call_mocker = AsyncMock(
+            side_effect=[self._make_pairwise_response(winner) for winner in winners]
+        )
+        zeta, alpha = (AgentAnswer(qid="q", agent=agent, text=agent) for agent in ("zeta", "alpha"))
+
+        result = get_answer_evaluator("pairwise", llm_provider_mock).evaluate("Q?", answer_a=zeta, answer_b=alpha)
+
+        first_prompt = llm_provider_mock.async_call_mocker.call_args_list[0].args[0].user_message
+        assert first_prompt.index("alpha") < first_prompt.index("zeta")
+        assert result.winning_agent == expected
+        assert result.strigify_answer().endswith(f"Winner: {expected or 'tie'}")
+
+    @pytest.mark.parametrize(
         ("name", "answers", "missing"),
         [("pairwise", {"answer": "Paris"}, "answer_a"), ("custom_prompt", {"answer_a": "Paris"}, "answer")],
     )

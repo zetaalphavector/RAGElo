@@ -270,7 +270,7 @@ answer_b = AgentAnswer(
 
 evaluator = get_answer_evaluator("pairwise", llm_provider="openai")
 result = evaluator.evaluate(query, answer_a=answer_a, answer_b=answer_b)
-print(result.answer.winner)  # "A", "B", or "C"
+print(result.winning_agent)  # The name of the agent, or None for a tie
 ```
 
 When conversations are detected, the evaluator automatically adapts the prompt — section headers switch to "Conversation with Assistant A/B" instead of "Answer from Assistant A/B", and the system prompt adjusts its wording accordingly.

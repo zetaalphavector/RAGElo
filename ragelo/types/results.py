@@ -166,7 +166,7 @@ class PairwiseGameEvaluatorResult(EvaluatorResult):
     Args:
         agent_a str: The first agent that provided the answer.
         agent_b str: The second agent that provided the answer. In `answer` and `winner`, "A" is `agent_a` and "B"
-            is `agent_b`. Their order can differ from the order in the call.
+            is `agent_b`. Their order can differ from the order in the call. `winning_agent` is the name of the winner.
         answer: The LLM-generated pairwise evaluation (typically PairwiseEvaluationAnswer).
     """
 
@@ -205,14 +205,19 @@ class PairwiseGameEvaluatorResult(EvaluatorResult):
             return self.answer.winner
         return None
 
+    @property
+    def winning_agent(self) -> str | None:
+        """The name of the agent that won, or None for a tie."""
+        return {"A": self.agent_a, "B": self.agent_b}.get(self.winner or "")
+
     def strigify_answer(self) -> str:
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return f"""Answer A Analysis: {self.answer.answer_a_analysis}
 Answer B Analysis: {self.answer.answer_b_analysis}
 Comparison Reasoning: {self.answer.comparison_reasoning}
-Winner: {self.answer.winner}"""
+Winner: {self.winning_agent or "tie"}"""
         if isinstance(self.answer, RubricAnswerFormat):
-            return f"""Winner: {self.answer.winner}"""
+            return f"Winner: {self.winning_agent or 'tie'}"
         return "No answer available"
 
     @computed_field

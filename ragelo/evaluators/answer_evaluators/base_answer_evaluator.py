@@ -45,7 +45,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         answer_metadata: dict[str, Any] | None = None,
         answer_a_metadata: dict[str, Any] | None = None,
         answer_b_metadata: dict[str, Any] | None = None,
-    ) -> AnswerEvaluatorResult:
+    ) -> T_Result:
         """
         Evaluates a single sample using an answer evaluator.
         Args:
@@ -67,7 +67,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             answer_b_metadata(Optional[dict[str, Any]]): The metadata for the second answer.
                 Only used if the evaluator is pairwise.
         Returns:
-            AnswerEvaluatorResult: The result of the evaluation.
+            The result of the evaluation.
         """
         query = Query.build(query, query_metadata)
 

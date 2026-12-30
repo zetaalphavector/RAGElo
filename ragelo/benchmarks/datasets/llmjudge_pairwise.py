@@ -124,7 +124,7 @@ class LLMJudgePairwiseDataset(PairwiseDataset[Preferences]):
                 n_games += 1
                 if usage := game_usage(result):
                     usages.append(usage)
-                winner = {"A": game.agent_a_answer.agent, "B": game.agent_b_answer.agent}.get(result.answer.winner)
+                winner = result.winning_agent
                 is_correct = winner == (query.metadata or {})["better"]
                 ties += winner is None
                 correct += is_correct

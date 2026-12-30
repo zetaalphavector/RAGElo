@@ -264,8 +264,8 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
                 n_games += 1
                 if usage := game_usage(result):
                     usages.append(usage)
-                agent_a, agent_b = game.agent_a_answer.agent, game.agent_b_answer.agent
-                winner = {"A": agent_a, "B": agent_b}.get(result.answer.winner)
+                agent_a, agent_b = result.agent_a, result.agent_b
+                winner = result.winning_agent
                 ties += winner is None
                 if human[agent_a] != human[agent_b] and winner is not None:
                     decided += 1
