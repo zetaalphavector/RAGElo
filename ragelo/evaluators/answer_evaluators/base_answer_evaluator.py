@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from functools import lru_cache
-from typing import Any, ClassVar, TypeVar, get_type_hints
+from typing import Any, ClassVar, TypeVar
 
 from pydantic import BaseModel
 
@@ -258,10 +258,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
     @classmethod
     def from_config(cls, config: T_AnswerConfig, llm_provider: BaseLLMProvider):
         return cls(config, llm_provider)
-
-    @classmethod
-    def get_config_class(cls) -> type[BaseAnswerEvaluatorConfig]:
-        return get_type_hints(cls)["config"]
 
     def _filter_documents(self, query: Query) -> list[Document]:
         # Check if we will actually include documents in any prompt

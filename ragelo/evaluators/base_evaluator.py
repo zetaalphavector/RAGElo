@@ -7,7 +7,7 @@ import logging
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Sequence
-from typing import TYPE_CHECKING, Any, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, get_type_hints
 
 from jinja2 import Template
 from pydantic import BaseModel
@@ -56,6 +56,10 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             self.user_prompt = config.user_prompt
         if isinstance(config.user_prompt, str):
             self.user_prompt = string_to_template(config.user_prompt)
+
+    @classmethod
+    def get_config_class(cls) -> type[T_Config]:
+        return get_type_hints(cls)["config"]
 
     def _with_guidelines(self, prompt: LLMInputPrompt) -> LLMInputPrompt:
         if not self.config.guidelines:

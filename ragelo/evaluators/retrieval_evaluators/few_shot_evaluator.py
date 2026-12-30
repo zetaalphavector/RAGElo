@@ -12,6 +12,8 @@ from ragelo.utils import string_to_template
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.FEW_SHOT)
 class FewShotEvaluator(BaseRetrievalEvaluator[FewShotEvaluatorConfig]):
+    """Scores how relevant a document is to the query. The prompt contains the examples that you pass in `few_shots`."""
+
     config: FewShotEvaluatorConfig
     user_prompt = string_to_template("""
         Query: {{ query.query }}

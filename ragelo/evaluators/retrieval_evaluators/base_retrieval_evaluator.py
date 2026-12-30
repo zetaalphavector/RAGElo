@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Any, ClassVar, TypeVar, get_type_hints
+from typing import Any, ClassVar, TypeVar
 
 from pydantic import Field, create_model
 
@@ -123,10 +123,6 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
     @classmethod
     def from_config(cls, config: T_Config, llm_provider: BaseLLMProvider):
         return cls(config, llm_provider)
-
-    @classmethod
-    def get_config_class(cls) -> type[BaseRetrievalEvaluatorConfig]:
-        return get_type_hints(cls)["config"]
 
 
 class RetrievalEvaluatorFactory:

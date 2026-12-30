@@ -6,6 +6,6 @@ from ragelo.types.types import AnswerEvaluatorTypes
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.CUSTOM_PAIRWISE)
 class CustomPairwiseEvaluator(PairwiseAnswerEvaluator):
-    """A custom pairwise evaluator that allows for additional customization."""
+    """Compares two answers and picks the better one, or a tie, with a prompt that you write."""
 
     config: CustomPairwiseEvaluatorConfig

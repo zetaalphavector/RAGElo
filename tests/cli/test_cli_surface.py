@@ -95,7 +95,7 @@ class TestConfigParameters:
 
 
 class TestCommands:
-    @pytest.mark.parametrize("path", sorted(COMMANDS))
+    @pytest.mark.parametrize("path", sorted(COMMANDS.keys() - {"describe-evaluators"}))
     def test_a_command_takes_every_field_of_its_config_that_the_command_line_can_express(self, path):
         hints = get_type_hints(inspect.unwrap(COMMANDS[path].callback))
         [config_class] = [hint for name, hint in hints.items() if name != "return"]

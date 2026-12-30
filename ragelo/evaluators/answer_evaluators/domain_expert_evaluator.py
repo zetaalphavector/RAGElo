@@ -12,6 +12,10 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.DOMAIN_EXPERT)
 class PairwiseDomainExpertEvaluator(PairwiseAnswerEvaluator):
+    """Compares two answers and picks the better one, or a tie. The judge acts as an expert in the field that you set in
+    `expert_in`.
+    """
+
     config: PairwiseDomainExpertEvaluatorConfig
     system_prompt = string_to_template("""
         You are a domain expert in {{ expert_in }}.{% if company %} You work for {{ company }}.{% endif %} You are tasked with evaluating the quality of the responses provided by two AI assistants that were tasked with answering a user's question based on a set of documents retrieved by a search engine.

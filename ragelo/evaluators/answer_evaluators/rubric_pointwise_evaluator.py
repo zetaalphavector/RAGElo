@@ -27,6 +27,10 @@ from ragelo.utils import string_to_template
 class RubricPointwiseEvaluator(
     RubricEvaluatorMixin, BaseAnswerEvaluator[RubricPointwiseEvaluatorConfig, AnswerEvaluatorResult]
 ):
+    """Checks which criteria of a rubric are met by one answer, and calculates the average score. If the query has no
+    rubric, RAGElo generates one.
+    """
+
     config: RubricPointwiseEvaluatorConfig
     result_type = AnswerEvaluatorResult
 

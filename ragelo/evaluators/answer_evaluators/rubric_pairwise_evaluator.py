@@ -28,6 +28,10 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.RUBRIC_PAIRWISE)
 class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
+    """Compares two answers on each criterion of a rubric. The answer that wins more criteria is the better one, and you
+    can give a criterion more weight. If the query has no rubric, RAGElo generates one.
+    """
+
     config: RubricPairwiseEvaluatorConfig
     system_prompt = string_to_template(
         """

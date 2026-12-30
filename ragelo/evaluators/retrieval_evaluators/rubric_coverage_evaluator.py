@@ -20,7 +20,8 @@ from ragelo.utils import string_to_template
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.RUBRIC_COVERAGE)
 class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[RubricCoverageEvaluatorConfig]):
-    """A retrieval evaluator that asks, per criterion, whether a document addresses it.
+    """Checks which criteria of a rubric are covered by a document. The score is the number of covered criteria. If the
+    query has no rubric, RAGElo generates one.
 
     Where a relevance evaluator asks for one holistic score, this decomposes the judgement into
     the query's rubric (`query.rubric`) and asks the LLM to verify each criterion separately, so

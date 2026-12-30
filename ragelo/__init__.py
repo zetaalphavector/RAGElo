@@ -2,6 +2,7 @@
 
 from ragelo.agent_rankers.base_agent_ranker import get_agent_ranker
 from ragelo.evaluators.answer_evaluators import AnswerEvaluatorFactory, get_answer_evaluator
+from ragelo.evaluators.describe import describe_evaluators
 from ragelo.evaluators.retrieval_evaluators import RetrievalEvaluatorFactory, get_retrieval_evaluator
 from ragelo.generators import RubricGenerator, get_rubric_generator
 from ragelo.llm_providers.base_llm_provider import get_llm_provider
@@ -23,6 +24,7 @@ __all__ = [
     "RubricGenerator",
     "RunFile",
     "configure_logging",
+    "describe_evaluators",
     "get_agent_ranker",
     "get_answer_evaluator",
     "get_llm_provider",

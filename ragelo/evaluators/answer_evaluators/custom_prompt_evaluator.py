@@ -6,5 +6,7 @@ from ragelo.types.types import AnswerEvaluatorTypes
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.CUSTOM_PROMPT)
 class CustomPromptEvaluator(BaseAnswerEvaluator[CustomPromptAnswerEvaluatorConfig, AnswerEvaluatorResult]):
+    """Scores one answer, with a prompt that you write."""
+
     config: CustomPromptAnswerEvaluatorConfig
     result_type = AnswerEvaluatorResult

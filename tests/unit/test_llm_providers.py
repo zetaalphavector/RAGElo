@@ -288,7 +288,7 @@ class TestLLMProviderFactoryArguments:
             warnings.simplefilter("error")
             evaluator = get_answer_evaluator("pairwise", verbose=True, **shared)
         assert evaluator.config.include_raw_documents and evaluator.config.show_results
-        with pytest.warns(UserWarning, match="elo agent ranker ignores .* k$"):
+        with pytest.warns(UserWarning, match="elo agent ranker ignores .* k\\. Valid arguments: .*elo_k"):
             assert get_agent_ranker("elo", k=64).config.elo_k == 32
 
     def test_evaluator_factory_routes_shared_arguments(self):

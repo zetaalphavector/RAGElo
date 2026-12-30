@@ -30,9 +30,12 @@ def _trimmed(document: Document, max_chars: int) -> Document:
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV)
 class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
-    """Asks Jev one yes/no question about the document, or with `boolean_question=False` a score
-    question over the relevance grades. The yes-probability is scaled to the top grade, so on a 0-2
-    scale a document rounds to grade 2 from a probability of 0.75 and to grade 1 from 0.25.
+    """Scores how relevant a document is to the query, with the Jev model instead of an LLM. Jev answers one yes/no
+    question, and the score comes from the probability of a yes.
+
+    With `boolean_question=False` it is a score question over the relevance grades. The yes-probability
+    is scaled to the top grade, so on a 0-2 scale a document rounds to grade 2 from a probability of
+    0.75 and to grade 1 from 0.25.
     """
 
     config: JevRetrievalEvaluatorConfig
@@ -81,8 +84,9 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV_RDNAM)
 class JevRDNAMEvaluator(JevEvaluatorMixin, RDNAMEvaluator):
-    """RDNAM's prompt and relevance grades as Jev score questions, one for the relevance and one per aspect.
+    """Scores how relevant a document is to the query, like `RDNAM`, but with the Jev model instead of an LLM.
 
+    Jev gets one score question for the relevance and one per aspect.
     The stored scores are Jev's expected levels, so they are fractional like RDNAM's annotator averages.
     Jev answers every question on its own, so the aspects are reported without informing the relevance.
     """
@@ -113,6 +117,10 @@ class JevRDNAMEvaluator(JevEvaluatorMixin, RDNAMEvaluator):
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV_RUBRIC_COVERAGE)
 class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluator):
+    """Checks which criteria of a rubric are covered by a document, with the Jev model instead of an LLM. Jev answers
+    one yes/no question for each criterion. The query needs a rubric first, because Jev cannot write one.
+    """
+
     config: JevRubricCoverageEvaluatorConfig
 
     def _build_message(self, query: Query, document: Document) -> LLMInputPrompt:

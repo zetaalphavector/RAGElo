@@ -22,7 +22,7 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.JEV)
 class JevAnswerEvaluator(JevEvaluatorMixin, BaseAnswerEvaluator[JevAnswerEvaluatorConfig, AnswerEvaluatorResult]):
-    """Scores an answer with one Jev score question whose levels are the answer grades."""
+    """Scores one answer, with the Jev model instead of an LLM. You can set what each score means in `answer_grades`."""
 
     config: JevAnswerEvaluatorConfig
     result_type = AnswerEvaluatorResult
@@ -64,7 +64,7 @@ class JevAnswerEvaluator(JevEvaluatorMixin, BaseAnswerEvaluator[JevAnswerEvaluat
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.JEV_PAIRWISE)
 class JevPairwiseEvaluator(JevEvaluatorMixin, PairwiseAnswerEvaluator):
-    """Picks the better of two answers with one Jev choice question, over the state the pairwise evaluator builds."""
+    """Compares two answers and picks the better one, or a tie, with the Jev model instead of an LLM."""
 
     config: JevPairwiseEvaluatorConfig
     winner_options: ClassVar[dict[str, str]] = {
@@ -96,6 +96,10 @@ class JevPairwiseEvaluator(JevEvaluatorMixin, PairwiseAnswerEvaluator):
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.JEV_RUBRIC_POINTWISE)
 class JevRubricPointwiseEvaluator(JevRubricEvaluatorMixin, RubricPointwiseEvaluator):
+    """Checks which criteria of a rubric are met by one answer, with the Jev model instead of an LLM. Jev answers one
+    yes/no question for each criterion. The query needs a rubric first, because Jev cannot write one.
+    """
+
     config: JevRubricPointwiseEvaluatorConfig
 
     def _build_message(self, query: Query, answer: AgentAnswer) -> LLMInputPrompt:
@@ -128,6 +132,10 @@ class JevRubricPointwiseEvaluator(JevRubricEvaluatorMixin, RubricPointwiseEvalua
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.JEV_RUBRIC_PAIRWISE)
 class JevRubricPairwiseEvaluator(JevRubricEvaluatorMixin, RubricPairwiseEvaluator):
+    """Compares two answers on each criterion of a rubric, with the Jev model instead of an LLM. The query needs a
+    rubric first, because Jev cannot write one.
+    """
+
     config: JevRubricPairwiseEvaluatorConfig
     winner_options: ClassVar[dict[str, str]] = {
         "A": "Agent A satisfies the criterion better.",

@@ -63,6 +63,17 @@ print(result.answer.model_dump_json())
 
 In most cases `result.answer` contains a `BaseModel` from Pydantic with the parsed judge response. For more details, check the [answer_formats.py](https://github.com/zetaalphavector/RAGElo/blob/master/ragelo/types/answer_formats.py) file. 
 
+To see the evaluators and their options:
+
+```python
+from ragelo import describe_evaluators
+
+describe_evaluators()  # The names of all the evaluators
+describe_evaluators("rubric_pointwise")  # The options of one evaluator
+```
+
+The command `ragelo describe-evaluators` prints the same tables.
+
 ### 🔄 Evaluating a single query incrementally
 
 If queries arrive one at a time (e.g., in an online or streaming workflow), you can evaluate all evaluables for a single query without constructing a full experiment:

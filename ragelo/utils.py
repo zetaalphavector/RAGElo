@@ -72,7 +72,9 @@ def warn_ignored_arguments(
     ignored = sorted(set(kwargs) - known)
     if ignored:
         warnings.warn(
-            f"{component} ignores the arguments it does not know: {', '.join(ignored)}", stacklevel=stacklevel
+            f"{component} ignores the arguments it does not know: {', '.join(ignored)}. "
+            f"Valid arguments: {', '.join(sorted(known))}",
+            stacklevel=stacklevel,
         )
 
 

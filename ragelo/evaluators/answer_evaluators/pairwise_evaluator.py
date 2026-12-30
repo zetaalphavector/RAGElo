@@ -14,7 +14,7 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.PAIRWISE)
 class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, PairwiseGameEvaluatorResult]):
-    """An evaluator that evaluates RAG-based answers pairwise, with document reasoning and citations."""
+    """Compares two answers and picks the better one, or a tie. The judge also explains the choice."""
 
     config: PairwiseEvaluatorConfig
     answer_format: type[EvaluationAnswer] = PairwiseEvaluationAnswer

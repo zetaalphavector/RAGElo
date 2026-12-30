@@ -12,6 +12,10 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.CHAT_PAIRWISE)
 class ChatPairwiseEvaluator(PairwiseAnswerEvaluator):
+    """Compares two conversations and picks the better one, or a tie. Both agents need a conversation, not only the text
+    of an answer.
+    """
+
     config: PairwiseEvaluatorConfig
 
     system_prompt = string_to_template("""

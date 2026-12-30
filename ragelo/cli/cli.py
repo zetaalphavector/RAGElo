@@ -1,6 +1,8 @@
+from typing import Annotated
+
 import typer
 
-from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
+from ragelo import Experiment, describe_evaluators, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.cli.answer_evaluators_cli import app as answer_evaluator_app
 from ragelo.cli.args import config_command
 from ragelo.cli.benchmark_cli import app as benchmark_app
@@ -15,6 +17,12 @@ app = typer.Typer()
 app.add_typer(retrieval_evaluator_app, name="retrieval-evaluator")
 app.add_typer(answer_evaluator_app, name="answer-evaluator")
 app.add_typer(benchmark_app, name="benchmark")
+
+
+@app.command(name="describe-evaluators")
+def describe(name: Annotated[str | None, typer.Argument(help="Prints the options of this evaluator.")] = None):
+    """Prints the evaluators, or the options of one."""
+    describe_evaluators(name)
 
 
 @app.command()

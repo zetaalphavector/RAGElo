@@ -31,6 +31,10 @@ ASPECTS = {
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.RDNAM)
 class RDNAMEvaluator(BaseRetrievalEvaluator[RDNAMEvaluatorConfig]):
+    """Scores how relevant a document is to the query, with the prompt from the paper by Thomas et al. (2023),
+    https://arxiv.org/abs/2309.10621.
+    """
+
     config: RDNAMEvaluatorConfig
     result_type = RDNAMEvaluatorResult
     answer_format = RDNAMEvaluationAnswer
