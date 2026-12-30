@@ -58,6 +58,11 @@ class EvaluatorResult(BaseModel):
         default=None, description="Any exception captured during evaluation."
     )
     answer: EvaluationAnswer | None = Field(default=None, description="The LLM-generated evaluation content.")
+    fingerprint: SkipJsonSchema[str | None] = Field(
+        default=None,
+        description="Identifies the prompts, the model and the rubric behind the answer. "
+        "The evaluator evaluates again if one of them changes.",
+    )
     usage: SkipJsonSchema[LLMUsage | None] = Field(
         default=None,
         description="The tokens the judging calls behind this result were billed for. A pairwise game adds up "

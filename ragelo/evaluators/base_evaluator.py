@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Callable, Sequence
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from jinja2 import Template
 from pydantic import BaseModel, create_model
@@ -65,13 +67,13 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         )
 
     def evaluate_experiment(self, experiment: Experiment, n_threads: int | None = None) -> list[EvaluatorResult]:
-        """Judges every evaluable without a current verdict.
+        """Evaluates everything without a current evaluation.
 
-        The verdicts are stored in the experiment and a failed call does not stop the others. A warning
+        The evaluations are stored in the experiment and a failed call does not stop the others. A warning
         at the end tells the user how many evaluations failed.
 
         Args:
-            experiment: The experiment to judge.
+            experiment: The experiment to evaluate.
             n_threads: The number of parallel LLM calls. Defaults to `config.n_processes`.
 
         Returns:
@@ -87,12 +89,12 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
                 pair, result, exist_ok=True, force=self.config.force, should_print=self.config.show_results
             )
 
-        return self.__judge(pairs, store, n_threads)
+        return self.__evaluate_pairs(pairs, store, n_threads)
 
     def evaluate_all_evaluables(self, query: Query, n_threads: int | None = None) -> list[EvaluatorResult]:
         """Does the same as `evaluate_experiment`, for one query.
 
-        If the query belongs to an experiment, the next `experiment.save()` writes the verdicts to disk.
+        If the query belongs to an experiment, the next `experiment.save()` writes the evaluations to disk.
         """
         self.prepare_query(query)
         pairs = [(query, evaluable) for evaluable in self._prepare_evaluables(query)]
@@ -101,27 +103,29 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             if query.add_evaluation(pair[1], result, exist_ok=True, force=self.config.force):
                 query._unsaved_results.append(result)
 
-        return self.__judge(pairs, store, n_threads)
+        return self.__evaluate_pairs(pairs, store, n_threads)
 
-    def __judge(
+    def __evaluate_pairs(
         self,
         pairs: Sequence[tuple[Query, Evaluable]],
         store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
         n_threads: int | None,
     ) -> list[EvaluatorResult]:
-        unjudged_pairs = [pair for pair in pairs if self._find_reusable_result(*pair) is None]
-        if not unjudged_pairs:
-            logger.info(f"Nothing to judge: {len(pairs)} {self.evaluable_name}s already have a verdict.")
+        pending_pairs = [pair for pair in pairs if self._find_reusable_result(*pair) is None]
+        if not pending_pairs:
+            logger.info(f"Nothing to evaluate: {len(pairs)} {self.evaluable_name}s already have an evaluation.")
             return []
-        failures = call_async_fn(self.__judge_async, unjudged_pairs, store, n_threads or self.config.n_processes)
+        failures = call_async_fn(
+            self.__evaluate_pairs_async, pending_pairs, store, n_threads or self.config.n_processes
+        )
         if failures:
             error = failures[0].exception or "The judge returned no answer"
             warnings.warn(
-                f"{len(failures)} of {len(unjudged_pairs)} evaluations failed. First error: {error}", stacklevel=3
+                f"{len(failures)} of {len(pending_pairs)} evaluations failed. First error: {error}", stacklevel=3
             )
         return failures
 
-    async def __judge_async(
+    async def __evaluate_pairs_async(
         self,
         pairs: Sequence[tuple[Query, Evaluable]],
         store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
@@ -160,9 +164,35 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         """Returns the evaluables, after adding missing ones."""
         raise NotImplementedError
 
-    @abstractmethod
     async def evaluate_async(self, eval_sample: tuple[Query, Evaluable]) -> EvaluatorResult:
-        """Evaluate a single query and evaluable asynchronously."""
+        """Returns the stored evaluation or a new one.
+
+        A new result contains any error in `exception`. This method does not store it.
+        """
+        query, evaluable = eval_sample
+        stored = self._find_reusable_result(query, evaluable)
+        if stored is not None:
+            return stored
+        prompts = self._build_prompts(query, evaluable)
+        fingerprint = self._compute_fingerprint(query, prompts)
+        result = await self._evaluate_prompts(query, evaluable, prompts)
+        result.fingerprint = fingerprint
+        return result
+
+    @abstractmethod
+    def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
+        """Builds every prompt of one evaluation."""
+        raise NotImplementedError
+
+    @abstractmethod
+    async def _evaluate_prompts(
+        self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
+    ) -> EvaluatorResult:
+        """Sends the prompts and returns one result."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel] | None:
         raise NotImplementedError
 
     def run_evaluations(
@@ -203,11 +233,32 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
                 yield eval_tuple, evaluation
 
     def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> EvaluatorResult | None:
-        """The stored judgment, if the evaluable does not need a new one."""
+        """Returns the stored evaluation if it is current.
+
+        An evaluation without a fingerprint comes from an older version and counts as current.
+        """
         stored = evaluable.evaluations.get(str(self.config.evaluator_name))
-        if self.config.force or stored is None or not query.is_current(stored):
+        if self.config.force or stored is None or stored.failed:
             return None
-        return stored
+        if stored.fingerprint is None:
+            return stored
+        prompts = self._build_prompts(query, evaluable)
+        return stored if stored.fingerprint == self._compute_fingerprint(query, prompts) else None
+
+    def _compute_fingerprint(self, query: Query, prompts: list[LLMInputPrompt]) -> str:
+        """Returns a hash of the evaluation's inputs."""
+        schemas = [self._resolve_response_schema(prompt) for prompt in prompts]
+        inputs = {
+            "model": getattr(self.llm_provider.config, "model", None),
+            "prompts": [prompt.model_dump(exclude={"llm_response_schema", "batch_key"}) for prompt in prompts],
+            "schemas": [schema.model_json_schema() if schema else None for schema in schemas],
+            "scoring": self._get_scoring_inputs(query),
+        }
+        return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
+
+    def _get_scoring_inputs(self, query: Query) -> Any:
+        """Returns the inputs missing from the prompts."""
+        return None
 
     def _process_answer(self, llm_response: LLMResponseType[BaseModel], query: Query) -> LLMResponseType[BaseModel]:
         """Processes the raw answer returned by the LLM. Should be implemented by the subclass if needed."""

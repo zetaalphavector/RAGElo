@@ -93,41 +93,34 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             raise ValueError(f"Failed to evaluate qid: {query.qid} did: {document.did}. Exception: {result.exception}")
         return result
 
-    async def evaluate_async(self, eval_sample: tuple[Query, Evaluable]) -> RetrievalEvaluatorResult:
-        """
-        Evaluates a single query-document pair asynchronously.
-        Args:
-            eval_sample (tuple[Query, Evaluable]): The query and document to evaluate.
-        """
-        query, document = eval_sample
-        if not isinstance(document, Document):
-            type_name = type(document).__name__
-            raise TypeError(f"can't evaluate a {type_name} in a Retrieval Evaluator")
+    def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
+        if not isinstance(evaluable, Document):
+            raise TypeError(f"can't evaluate a {type(evaluable).__name__} in a Retrieval Evaluator")
+        return [self._with_guidelines(self._build_message(query, evaluable))]
 
+    async def _evaluate_prompts(
+        self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
+    ) -> RetrievalEvaluatorResult:
+        assert isinstance(evaluable, Document)
+        [prompt] = prompts
         exc = None
-        cached = self._find_reusable_result(query, document)
-        if isinstance(cached, RetrievalEvaluatorResult):
-            return cached
-
-        llm_input = self._with_guidelines(self._build_message(query, document))
-        answer_type = self._resolve_response_schema(llm_input)
         parsed_answer = None
         usage = None
         try:
             llm_response = await self.llm_provider.call_async(
-                input=llm_input,
-                response_schema=answer_type,
+                input=prompt,
+                response_schema=self._resolve_response_schema(prompt),
             )
             usage = llm_response.usage
             llm_response = self._process_answer(llm_response, query)
             parsed_answer = llm_response.parsed_answer
         except Exception as e:  # noqa: BLE001
             exc = describe_exception(e)
-            logger.warning(f"Failed to generate answer for qid: {query.qid} and document: {document.did}: {exc}")
+            logger.warning(f"Failed to generate answer for qid: {query.qid} and document: {evaluable.did}: {exc}")
 
         return self.result_type(
             qid=query.qid,
-            did=document.did,
+            did=evaluable.did,
             evaluator_name=str(self.config.evaluator_name),
             answer=parsed_answer,  # type: ignore[arg-type]
             exception=exc,

@@ -170,6 +170,5 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
                 criteria_addressed=addressed,
                 criteria=criteria,
                 score=sum(float(item.fulfillment) for item in criteria),
-                rubric_fingerprint=query.rubric_fingerprint,
             ),
         )

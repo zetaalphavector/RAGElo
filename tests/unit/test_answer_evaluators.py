@@ -1012,7 +1012,6 @@ class TestRubricArtifact:
         assert [c.criterion_name for c in query.rubric] == ["accuracy", "completeness"]
         judged = query.answers["agent1"].evaluations["rubric_pointwise"]
         assert isinstance(judged.answer, RubricPointwiseAnswerFormat)
-        assert judged.answer.rubric_fingerprint == query.rubric_fingerprint
         # One rubric generated for the query, then one judgement per answer.
         generation_prompt = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         for document in query.retrieved_docs.values():
@@ -1640,7 +1639,7 @@ class TestConversationSupportInPairwiseEvaluators:
 
 
 class TestGameOrder:
-    def test_a_game_in_reverse_order_is_judged_in_both_orders(self, llm_provider_mock):
+    def test_a_game_in_reverse_order_is_evaluated_in_both_orders(self, llm_provider_mock):
         best, other = (AgentAnswer(qid="0", agent=agent, text=f"Text of {agent}.") for agent in ("z", "a"))
         game = PairwiseGame.model_construct(qid="0", agent_a_answer=best, agent_b_answer=other, evaluations={})
         orders = []

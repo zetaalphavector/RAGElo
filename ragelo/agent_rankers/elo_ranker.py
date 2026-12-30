@@ -54,11 +54,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         """Computes the score of each agent.
 
         Raises:
-            ValueError: If no game has a verdict.
+            ValueError: If no game has an evaluation.
         """
         self.evaluations = self._flatten_evaluations(experiment)
         if not self.evaluations:
-            raise ValueError("There are no judged games to rank. Run a pairwise evaluator on the experiment first.")
+            raise ValueError("There are no evaluated games to rank. Run a pairwise evaluator on the experiment first.")
         agent_scores: dict[str, list[int]] = {}
         for _ in range(self.config.tournaments):
             results = self.run_tournament()

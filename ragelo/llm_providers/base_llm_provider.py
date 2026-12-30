@@ -15,7 +15,7 @@ T_Schema = TypeVar("T_Schema", bound=BaseModel)
 
 
 class BaseLLMProvider(ABC):
-    config: LLMProviderConfig | None
+    config: LLMProviderConfig | None = None
     api_key_env_var: str = "OPENAI_API_KEY"
 
     def __init__(self, config: LLMProviderConfig | None = None):

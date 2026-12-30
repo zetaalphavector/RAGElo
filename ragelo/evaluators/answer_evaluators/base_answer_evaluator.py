@@ -106,29 +106,36 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             raise ValueError(f"Failed to evaluate qid: {query.qid} agent(s): {agent}. Exception: {result.exception}")
         return result
 
-    async def evaluate_async(
-        self, eval_sample: tuple[Query, Evaluable]
-    ) -> AnswerEvaluatorResult | PairwiseGameEvaluatorResult:
-        """
-        Evaluates a single sample (either an answer or a pairwise game) asynchronously.
-        Args:
-            eval_sample (tuple[Query, Evaluable]): The query and evaluable to evaluate.
-        """
-
-        query, evaluable = eval_sample
-        if not isinstance(evaluable, (AgentAnswer, PairwiseGame)):
-            raise TypeError(f"can't evaluate a {type(evaluable).__name__} in an Answer Evaluator")
+    def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
+        """Builds one prompt for an answer, and one for each order of a game."""
         if isinstance(evaluable, PairwiseGame):
-            return await self.__evaluate_game(query, evaluable)
-        return await self.__evaluate_answer(query, evaluable)
+            # model_construct keeps the reversed order. The validator of PairwiseGame would sort the agents again.
+            reversed_game = PairwiseGame.model_construct(
+                qid=evaluable.qid,
+                metadata=evaluable.metadata,
+                evaluations={},
+                agent_a_answer=evaluable.agent_b_answer,
+                agent_b_answer=evaluable.agent_a_answer,
+            )
+            prompts = [self._build_message_pairwise(query, game) for game in (evaluable, reversed_game)]
+        elif isinstance(evaluable, AgentAnswer):
+            prompts = [self._build_message(query, evaluable)]
+        else:
+            raise TypeError(f"can't evaluate a {type(evaluable).__name__} in an Answer Evaluator")
+        return [self._with_guidelines(prompt) for prompt in prompts]
 
-    async def __evaluate_answer(self, query: Query, answer: AgentAnswer) -> AnswerEvaluatorResult:
+    async def _evaluate_prompts(
+        self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
+    ) -> AnswerEvaluatorResult | PairwiseGameEvaluatorResult:
+        if isinstance(evaluable, PairwiseGame):
+            return await self.__evaluate_game(query, evaluable, prompts)
+        assert isinstance(evaluable, AgentAnswer)
+        return await self.__evaluate_answer(query, evaluable, prompts[0])
+
+    async def __evaluate_answer(
+        self, query: Query, answer: AgentAnswer, prompt: LLMInputPrompt
+    ) -> AnswerEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        cached = self._find_reusable_result(query, answer)
-        if isinstance(cached, AnswerEvaluatorResult):
-            return cached
-
-        prompt = self._with_guidelines(self._build_message(query, answer))
         response_schema = self._resolve_response_schema(prompt)
 
         exc = None
@@ -153,10 +160,10 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         )
         return await self.__augment_if_judged(result, query, answer)
 
-    async def __evaluate_single_game(self, query: Query, game: PairwiseGame) -> PairwiseGameEvaluatorResult:
+    async def __evaluate_single_game(
+        self, query: Query, agent_a: str, agent_b: str, prompt: LLMInputPrompt
+    ) -> PairwiseGameEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-
-        prompt = self._with_guidelines(self._build_message_pairwise(query, game))
         response_schema = self._resolve_response_schema(prompt)
 
         exc = None
@@ -169,46 +176,31 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             parsed_answer = llm_response.parsed_answer
         except Exception as e:  # noqa: BLE001 - captured on the result as `exception`
             exc = describe_exception(e)
-            logger.warning(
-                f"Failed to evaluate game for qid: {query.qid} "
-                f"agents: ({game.agent_a_answer.agent}, {game.agent_b_answer.agent}): {exc}"
-            )
+            logger.warning(f"Failed to evaluate game for qid: {query.qid} agents: ({agent_a}, {agent_b}): {exc}")
 
         return PairwiseGameEvaluatorResult(
             qid=query.qid,
-            agent_a=game.agent_a_answer.agent,
-            agent_b=game.agent_b_answer.agent,
+            agent_a=agent_a,
+            agent_b=agent_b,
             evaluator_name=evaluator_name,
             answer=parsed_answer,  # type: ignore[arg-type]
             exception=exc,
             usage=usage,
         )
 
-    async def __evaluate_game(self, query: Query, game: PairwiseGame) -> PairwiseGameEvaluatorResult:
+    async def __evaluate_game(
+        self, query: Query, game: PairwiseGame, prompts: list[LLMInputPrompt]
+    ) -> PairwiseGameEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        cached = self._find_reusable_result(query, game)
-        if isinstance(cached, PairwiseGameEvaluatorResult):
-            return cached
-
-        # Evaluate in both directions.
-        # Use model_construct for the reversed game to bypass ensure_agent_order,
-        # which would re-sort the agents back to the original order.
-        reversed_game = PairwiseGame.model_construct(
-            qid=game.qid,
-            metadata=game.metadata,
-            evaluations={},
-            agent_a_answer=game.agent_b_answer,
-            agent_b_answer=game.agent_a_answer,
-        )
-
-        a_vs_b_result = await self.__evaluate_single_game(query, game)
-        b_vs_a_result = await self.__evaluate_single_game(query, reversed_game)
+        agent_a, agent_b = game.agent_a_answer.agent, game.agent_b_answer.agent
+        a_vs_b_result = await self.__evaluate_single_game(query, agent_a, agent_b, prompts[0])
+        b_vs_a_result = await self.__evaluate_single_game(query, agent_b, agent_a, prompts[1])
         failed = next((r for r in (a_vs_b_result, b_vs_a_result) if r.failed), None)
         if failed is not None:
             return PairwiseGameEvaluatorResult(
                 qid=query.qid,
-                agent_a=game.agent_a_answer.agent,
-                agent_b=game.agent_b_answer.agent,
+                agent_a=agent_a,
+                agent_b=agent_b,
                 evaluator_name=evaluator_name,
                 exception=failed.exception or "One answer order returned no judgment",
                 a_vs_b_result=a_vs_b_result,
@@ -260,8 +252,8 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
         result = PairwiseGameEvaluatorResult(
             qid=query.qid,
-            agent_a=game.agent_a_answer.agent,
-            agent_b=game.agent_b_answer.agent,
+            agent_a=agent_a,
+            agent_b=agent_b,
             evaluator_name=evaluator_name,
             answer=parent_answer,
             usage=a_vs_b_result.usage + b_vs_a_result.usage if a_vs_b_result.usage and b_vs_a_result.usage else None,

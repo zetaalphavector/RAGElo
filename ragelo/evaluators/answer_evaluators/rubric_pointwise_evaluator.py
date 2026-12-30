@@ -145,7 +145,6 @@ class RubricPointwiseEvaluator(
             raw_answer=llm_response.raw_answer,
             parsed_answer=RubricPointwiseAnswerFormat(
                 criteria=criteria,
-                rubric_fingerprint=query.rubric_fingerprint,
             ),
         )
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from typing import get_origin
 
 import pytest
 from pydantic import BaseModel
@@ -9,6 +10,7 @@ from ragelo import Experiment, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.evaluators.base_evaluator import BaseEvaluator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import Criterion
+from ragelo.types.configurations import OllamaConfiguration
 from ragelo.types.evaluables import AgentAnswer
 from ragelo.types.formats import LLMResponseType
 from ragelo.types.query import Query
@@ -30,10 +32,10 @@ class Judge(BaseLLMProvider):
         return LLMResponseType(raw_answer="", parsed_answer=self._fill(response_schema) if self.verdict else None)
 
     def _fill(self, schema: type[BaseModel]) -> BaseModel:
-        values = {str: self.verdict, bool: True, int: 1, float: 1.0, list[str]: []}
+        values = {str: self.verdict, bool: True, int: 1, float: 1.0}
         fields = {name: field.annotation for name, field in schema.model_fields.items() if field.is_required()}
         filled = {
-            name: values[kind] if kind in values else self._fill(kind)
+            name: [] if get_origin(kind) is list else values[kind] if kind in values else self._fill(kind)
             for name, kind in fields.items()
             if name != "winner"
         }
@@ -76,8 +78,8 @@ def test_a_forced_verdict_survives_a_reload(experiment_config, name, scope):
         experiment.save()
     else:
         make_evaluator(name, Judge("not saved yet"), force=True).evaluate_all_evaluables(query)
-        judged = [(query, item) for item in items(query) if item.evaluations]
-        for pair, result in evaluator.run_evaluations(judged):
+        pairs = [(query, item) for item in items(query) if item.evaluations]
+        for pair, result in evaluator.run_evaluations(pairs):
             experiment.add_evaluation(pair, result, force=True)
         experiment.save()
 
@@ -94,7 +96,7 @@ def test_a_forced_verdict_survives_a_reload(experiment_config, name, scope):
 
 @pytest.mark.parametrize("change", ["new", "copied", "edited", "only the game is old"])
 @pytest.mark.parametrize("name", ["rubric_pointwise", "pairwise"])
-def test_a_replaced_answer_is_judged_again(experiment_config, name, change):
+def test_a_replaced_answer_is_evaluated_again(experiment_config, name, change):
     experiment = Experiment(**experiment_config)
     for query in experiment:
         query.rubric = [Criterion(criterion_name="accurate", short_question="Is it accurate?")]
@@ -132,7 +134,6 @@ def test_only_verdicts_made_under_the_current_rubric_are_reused(experiment_confi
     judge = Judge("first")
     evaluator = make_evaluator(name, judge)
     evaluator.evaluate_experiment(experiment)
-    first = verdicts(experiment, "0")
     calls_per_query = judge.calls // len(experiment)
 
     judge.verdict, judge.calls = "second", 0
@@ -144,15 +145,9 @@ def test_only_verdicts_made_under_the_current_rubric_are_reused(experiment_confi
     assert all("first" in verdict for verdict in verdicts(experiment, "1"))
     reopened = Experiment(**experiment_config)
     assert verdicts(reopened, "0") == verdicts(experiment, "0")
-
-    reopened["0"].rubric[0].short_question = "Is it accurate?"
-    reopened.save()
-    reverted = Experiment(**experiment_config)
     judge.calls = 0
-    evaluator.evaluate_experiment(reverted)
-
+    evaluator.evaluate_experiment(reopened)
     assert judge.calls == 0
-    assert verdicts(reverted, "0") == first
 
 
 def test_a_verdict_without_a_fingerprint_is_reused_until_a_newer_one_exists(experiment_config):
@@ -162,7 +157,7 @@ def test_a_verdict_without_a_fingerprint_is_reused_until_a_newer_one_exists(expe
     judge = Judge("old")
     make_evaluator("rubric_pointwise", judge).evaluate_experiment(experiment)
     results = experiment.evaluations_cache_path
-    results.write_text(re.sub(r'"rubric_fingerprint":"\w+"', '"rubric_fingerprint":null', results.read_text()))
+    results.write_text(re.sub(r'"fingerprint":"\w+"', '"fingerprint":null', results.read_text()))
 
     judge.calls = 0
     experiment = Experiment(**experiment_config)
@@ -184,8 +179,8 @@ def test_a_failed_judgment_never_replaces_a_verdict(experiment_config, name):
         query.rubric = [Criterion(criterion_name="accurate", short_question="Is it accurate?")]
     query = experiment["0"]
     game = query.add_pairwise_game("agent1", "agent2")
-    judged = {"reasoner": query.retrieved_docs["0"], "pairwise": game, "rubric_pointwise": query.answers["agent1"]}
-    pair = (query, judged[name])
+    evaluables = {"reasoner": query.retrieved_docs["0"], "pairwise": game, "rubric_pointwise": query.answers["agent1"]}
+    pair = (query, evaluables[name])
     failing_evaluator = make_evaluator(name, Judge(None), force=True)
     [(_, failure)] = failing_evaluator.run_evaluations([pair])
 
@@ -215,3 +210,64 @@ def test_a_rubric_edit_does_not_change_the_stored_verdicts(experiment, name, con
 
     assert before
     assert verdicts(experiment, "0") == before
+
+
+CHANGES = {
+    "guidelines": {"guidelines": "Be strict."},
+    "system prompt": {"system_prompt": "Another system prompt."},
+    "expert": {"expert_in": "Geography"},
+    "built-in criterion": {"citation_quality": True},
+    "weight of a built-in criterion": {"citation_quality": True, "citation_quality_weight": 2.0},
+}
+
+
+@pytest.mark.parametrize(
+    ("name", "changes"),
+    [
+        ("reasoner", ["guidelines", "system prompt"]),
+        ("pairwise", ["guidelines", "system prompt"]),
+        ("rubric_coverage", ["guidelines", "expert"]),
+        ("rubric_pointwise", ["expert", "built-in criterion", "weight of a built-in criterion"]),
+    ],
+)
+def test_other_options_lead_to_a_new_verdict(experiment_config, name, changes):
+    experiment = Experiment(**experiment_config)
+    for query in experiment:
+        query.rubric = [Criterion(criterion_name="accurate", short_question="Is it accurate?")]
+    make_evaluator(name, Judge("first")).evaluate_experiment(experiment)
+
+    for change in changes:
+        judge = Judge(change)
+        assert make_evaluator(name, judge, **CHANGES[change]).evaluate_experiment(experiment) == []
+        assert all(change in verdict for verdict in verdicts(experiment, "0"))
+        reopened = Experiment(**experiment_config)
+        assert verdicts(reopened, "0") == verdicts(experiment, "0")
+        judge.calls = 0
+        make_evaluator(name, judge, n_processes=4, **CHANGES[change]).evaluate_experiment(reopened)
+        assert judge.calls == 0
+
+
+@pytest.mark.parametrize("name", ["reasoner", "pairwise"])
+def test_another_model_leads_to_a_new_verdict(experiment, name):
+    judge = Judge("first")
+    judge.config = OllamaConfiguration(model="small")
+    make_evaluator(name, judge).evaluate_experiment(experiment)
+    judge = Judge("second")
+    judge.config = OllamaConfiguration(model="large")
+    make_evaluator(name, judge).evaluate_experiment(experiment)
+    assert all("second" in verdict for verdict in verdicts(experiment, "0"))
+
+
+@pytest.mark.parametrize("name", ["rubric_pointwise", "pairwise"])
+def test_an_answer_replaced_before_a_reload_is_evaluated_again(experiment_config, name):
+    experiment = Experiment(**experiment_config)
+    for query in experiment:
+        query.rubric = [Criterion(criterion_name="accurate", short_question="Is it accurate?")]
+    make_evaluator(name, Judge("first")).evaluate_experiment(experiment)
+    experiment.add_agent_answer("A new answer.", "agent1", "0", force=True)
+
+    reopened = Experiment(**experiment_config)
+    judge = Judge("second")
+    make_evaluator(name, judge).evaluate_experiment(reopened)
+    assert judge.prompts and all("A new answer." in prompt for prompt in judge.prompts)
+    assert any("second" in verdict for verdict in verdicts(reopened, "0"))

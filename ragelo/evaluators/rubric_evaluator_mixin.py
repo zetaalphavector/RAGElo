@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from pydantic import BaseModel
 
 from ragelo.generators.rubric_generator import RubricGenerator
@@ -59,6 +61,17 @@ class RubricEvaluatorMixin:
 
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return []
+
+    def _get_scoring_inputs(self, query: Query) -> Any:
+        """Returns the rubric and the built-in criteria."""
+        builtin_criteria = {
+            "evidence_recall",
+            "evidence_recall_weight",
+            "evidence_snippets",
+            "citation_quality",
+            "citation_quality_weight",
+        }
+        return [query.rubric_fingerprint, self.config.model_dump(include=builtin_criteria, exclude_defaults=True)]
 
     def _rubric_schema(self, query: Query) -> type[BaseModel]:
         """The per-query response schema, one field per criterion, memoized per distinct rubric."""

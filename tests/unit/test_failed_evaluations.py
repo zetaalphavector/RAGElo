@@ -37,7 +37,7 @@ def make_evaluator(name, judge):
 
 @pytest.mark.parametrize("error", [RuntimeError("401 invalid key"), None])
 @pytest.mark.parametrize("name", VERDICTS)
-def test_failures_are_returned_and_only_they_are_judged_again(experiment, name, error):
+def test_failures_are_returned_and_only_they_are_evaluated_again(experiment, name, error):
     broken = experiment["0"]
     judge = Judge(VERDICTS[name], broken=broken.query, error=error)
     with pytest.warns(UserWarning, match="evaluations failed") as caught:
@@ -55,7 +55,7 @@ def test_failures_are_returned_and_only_they_are_judged_again(experiment, name, 
 
 
 @pytest.mark.parametrize("name", VERDICTS)
-def test_one_query_is_judged_like_an_experiment(experiment, name):
+def test_one_query_is_evaluated_like_an_experiment(experiment, name):
     query = experiment["0"]
     items = query.retrieved_docs if name == "reasoner" else query.pairwise_games
     judge = Judge(VERDICTS[name], broken=query.query, error=RuntimeError("401 invalid key"))
@@ -68,6 +68,6 @@ def test_one_query_is_judged_like_an_experiment(experiment, name):
     assert all(name in item.evaluations for item in items.values())
 
 
-def test_a_ranking_without_judged_games_is_an_error(experiment):
-    with pytest.raises(ValueError, match="no judged games"):
+def test_a_ranking_without_evaluated_games_is_an_error(experiment):
+    with pytest.raises(ValueError, match="no evaluated games"):
         get_agent_ranker("elo").run(experiment)

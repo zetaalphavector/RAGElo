@@ -11,7 +11,7 @@ from typing import Any
 from pydantic import BaseModel, PrivateAttr, field_validator
 from typing_extensions import Self
 
-from ragelo.types.answer_formats import Criterion, GradedJudgment, RubricJudgment
+from ragelo.types.answer_formats import Criterion, GradedJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.evaluator_utils import resolve_evaluator_result_type
 from ragelo.types.results import EvaluatorResult, RetrievalEvaluatorResult
@@ -54,17 +54,6 @@ class Query(BaseModel):
             return None
         criteria = sorted(json.dumps(c.model_dump(), sort_keys=True) for c in self.rubric)
         return hashlib.sha256("\n".join(criteria).encode()).hexdigest()[:16]
-
-    def is_current(self, evaluation: EvaluatorResult) -> bool:
-        """Whether the evaluation has an answer for the current rubric.
-
-        An answer that does not record its rubric counts as current.
-        """
-        if evaluation.failed:
-            return False
-        if not isinstance(evaluation.answer, RubricJudgment) or evaluation.answer.rubric_fingerprint is None:
-            return True
-        return evaluation.answer.rubric_fingerprint == self.rubric_fingerprint
 
     @property
     def retrieval_systems(self) -> set[str]:
@@ -209,12 +198,11 @@ class Query(BaseModel):
     ) -> bool:
         """Add an evaluation to the query.
 
-        An answer always replaces an evaluation that is not current (see `is_current`).
+        A failed evaluation never replaces another one.
         Args:
             evaluable Evaluable: The evaluable object to add the evaluation to.
             evaluation EvaluatorResult | EloTournamentResult: The evaluation result to add to the query.
-            force bool: Whether to replace a current evaluation. An answer for another rubric cannot do that, unless
-                the stored one does not record its rubric.
+            force bool: Whether to replace an evaluation with the same fingerprint.
             exist_ok bool: Whether to raise an error if the evaluation already exists.
         """
         expected_result_type = resolve_evaluator_result_type(evaluation.evaluator_name, evaluable)
@@ -228,9 +216,8 @@ class Query(BaseModel):
         # Enforce single, consistent type per evaluator name on this evaluable
         evaluator_name = evaluation.evaluator_name
         stored = evaluable.evaluations.get(evaluator_name)
-        fingerprint = stored and getattr(stored.answer, "rubric_fingerprint", None)
-        overwrites = force and (fingerprint is None or self.is_current(evaluation))
-        if stored is not None and (evaluation.failed or (self.is_current(stored) and not overwrites)):
+        is_repeated = stored and not stored.failed and stored.fingerprint == evaluation.fingerprint
+        if stored and (evaluation.failed or (is_repeated and not force)):
             if not exist_ok:
                 evaluable_id = getattr(evaluable, "did", getattr(evaluable, "agent", type(evaluable).__name__))
                 logger.warning(

@@ -213,7 +213,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
         return LLMResponseType(
             raw_answer=llm_response.raw_answer,
-            parsed_answer=RubricAnswerFormat(criteria=criteria, rubric_fingerprint=query.rubric_fingerprint),
+            parsed_answer=RubricAnswerFormat(criteria=criteria),
         )
 
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
