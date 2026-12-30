@@ -8,7 +8,7 @@ import logging
 from collections.abc import Callable, Sequence
 from typing import Any, ClassVar, TypeVar, get_type_hints
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import Field, create_model
 
 from ragelo.evaluators.base_evaluator import BaseEvaluator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, get_llm_provider, split_llm_provider_kwargs
@@ -17,7 +17,7 @@ from ragelo.types.answer_formats import EvaluationAnswer, RetrievalEvaluationAns
 from ragelo.types.configurations import BaseRetrievalEvaluatorConfig
 from ragelo.types.evaluables import Document, Evaluable
 from ragelo.types.types import RetrievalEvaluatorTypes, result_type_registry
-from ragelo.utils import call_async_fn, describe_exception, warn_ignored_arguments
+from ragelo.utils import call_async_fn, warn_ignored_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -100,45 +100,15 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
     async def _evaluate_prompts(
         self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
     ) -> RetrievalEvaluatorResult:
-        assert isinstance(evaluable, Document)
-        [prompt] = prompts
-        exc = None
-        parsed_answer = None
-        usage = None
-        try:
-            llm_response = await self.llm_provider.call_async(
-                input=prompt,
-                response_schema=self._resolve_response_schema(prompt),
-            )
-            usage = llm_response.usage
-            llm_response = self._process_answer(llm_response, query)
-            parsed_answer = llm_response.parsed_answer
-        except Exception as e:  # noqa: BLE001
-            exc = describe_exception(e)
-            logger.warning(f"Failed to generate answer for qid: {query.qid} and document: {evaluable.did}: {exc}")
+        answer, usage = await self._call_judge(query, prompts[0])
+        return self._build_result(query, evaluable, answer=answer, usage=usage)
 
-        return self.result_type(
-            qid=query.qid,
-            did=evaluable.did,
-            evaluator_name=str(self.config.evaluator_name),
-            answer=parsed_answer,  # type: ignore[arg-type]
-            exception=exc,
-            usage=usage,
-        )
+    def _get_identifiers(self, evaluable: Evaluable) -> dict[str, str]:
+        assert isinstance(evaluable, Document)
+        return {"did": evaluable.did}
 
     def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
         return list(query.retrieved_docs.values())
-
-    def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel]:
-        """The schema the LLM is asked to produce, most specific source first.
-
-        Evaluators whose response shape depends on the query (a rubric with one field per criterion)
-        set `llm_response_schema` on the prompt they build; the rest declare `answer_format`.
-        """
-        schema = prompt.llm_response_schema or self.config.llm_response_schema
-        if isinstance(schema, type) and issubclass(schema, BaseModel):
-            return schema
-        return self.answer_format
 
     def _build_message(self, query: Query, document: Document) -> LLMInputPrompt:
         context = self._prompt_context(query, document)

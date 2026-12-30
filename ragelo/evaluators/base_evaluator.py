@@ -17,10 +17,10 @@ from ragelo.presenters import render_failed_evaluations
 from ragelo.types.answer_formats import EvaluationAnswer
 from ragelo.types.configurations import BaseEvaluatorConfig
 from ragelo.types.evaluables import Evaluable
-from ragelo.types.formats import LLMInputPrompt, LLMResponseType
+from ragelo.types.formats import LLMInputPrompt, LLMResponseType, LLMUsage
 from ragelo.types.query import Query
 from ragelo.types.results import EvaluatorResult
-from ragelo.utils import call_async_fn, get_pbar, string_to_template, with_guidelines
+from ragelo.utils import call_async_fn, describe_exception, get_pbar, string_to_template, with_guidelines
 
 if TYPE_CHECKING:
     from ragelo.types.experiment import Experiment
@@ -173,7 +173,13 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             return stored
         prompts = self._build_prompts(query, evaluable)
         fingerprint = self._compute_fingerprint(query, prompts)
-        result = await self._evaluate_prompts(query, evaluable, prompts)
+        try:
+            result = await self._evaluate_prompts(query, evaluable, prompts)
+        except Exception as error:  # noqa: BLE001
+            result = self._build_result(query, evaluable, exception=describe_exception(error))
+            logger.warning(
+                f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {result.exception}"
+            )
         result.fingerprint = fingerprint
         return result
 
@@ -183,15 +189,30 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         raise NotImplementedError
 
     @abstractmethod
-    async def _evaluate_prompts(
-        self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
-    ) -> EvaluatorResult:
+    async def _evaluate_prompts(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> T_Result:
         """Sends the prompts and returns one result."""
         raise NotImplementedError
 
     @abstractmethod
-    def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel] | None:
+    def _get_identifiers(self, evaluable: Evaluable) -> dict[str, str]:
+        """Returns the fields that identify an evaluable in a result."""
         raise NotImplementedError
+
+    def _build_result(self, query: Query, evaluable: Evaluable, **fields: Any) -> T_Result:
+        return self.result_type(
+            qid=query.qid,
+            evaluator_name=str(self.config.evaluator_name),
+            **self._get_identifiers(evaluable),
+            **fields,
+        )
+
+    async def _call_judge(self, query: Query, prompt: LLMInputPrompt) -> tuple[BaseModel | None, LLMUsage | None]:
+        """Returns the answer and the tokens of one call."""
+        response = await self.llm_provider.call_async(prompt, self._resolve_response_schema(prompt))
+        return self._process_answer(response, query).parsed_answer, response.usage
+
+    def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel]:
+        return prompt.llm_response_schema or self.config.llm_response_schema or self.answer_format
 
     def run_evaluations(
         self, tuples_to_eval: Sequence[tuple[Query, Evaluable]], n_threads: int | None = None
@@ -249,7 +270,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         inputs = {
             "model": getattr(self.llm_provider.config, "model", None),
             "prompts": [prompt.model_dump(exclude={"llm_response_schema", "batch_key"}) for prompt in prompts],
-            "schemas": [schema.model_json_schema() if schema else None for schema in schemas],
+            "schemas": [schema.model_json_schema() for schema in schemas],
             "scoring": self._get_scoring_inputs(query),
         }
         return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]

@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from typing import Literal, cast
+from typing import Literal
 
 from pydantic import BaseModel, Field, create_model
 
 from ragelo.evaluators.answer_evaluators.answer_context import add_context
-from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, T_AnswerResult
+from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory
 from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     citation_quality_criterion,
     citation_quality_score,
@@ -21,6 +21,7 @@ from ragelo.types.configurations import RubricPairwiseEvaluatorConfig
 from ragelo.types.evaluables import ChatMessage, Evaluable, PairwiseGame
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
+from ragelo.types.results import PairwiseGameEvaluatorResult
 from ragelo.types.types import AnswerEvaluatorTypes
 from ragelo.utils import string_to_template
 
@@ -219,7 +220,9 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return self._get_conversation_context(query)
 
-    async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def _augment_judgment(
+        self, result: PairwiseGameEvaluatorResult, query: Query, evaluable: Evaluable
+    ) -> PairwiseGameEvaluatorResult:
         if not self.config.evidence_recall and not self.config.citation_quality:
             return result
         answer_format = result.answer
@@ -265,7 +268,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
 
         updates["criteria"] = criteria
-        return cast(T_AnswerResult, result.model_copy(update={"answer": answer_format.model_copy(update=updates)}))
+        return result.model_copy(update={"answer": answer_format.model_copy(update=updates)})
 
     @staticmethod
     def __side_by_side_criterion(

@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Any
-
 from jinja2 import Template
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
@@ -66,7 +64,7 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
         description="A custom answer format. The LLM answer will contain these fields in the `answer` of each result.",
     )
 
-    llm_response_schema: type[BaseModel] | dict[str, Any] | None = Field(
+    llm_response_schema: type[BaseModel] | None = Field(
         default=None,
         description="The response schema for the LLM. Overrides the schema of the answer format.",
     )

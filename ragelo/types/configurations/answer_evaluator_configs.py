@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
@@ -171,7 +171,7 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, PairwiseDomainExpertEvaluator
 
 class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.RUBRIC_PAIRWISE
-    llm_response_schema: type[BaseModel] | dict[str, Any] | None = Field(
+    llm_response_schema: type[BaseModel] | None = Field(
         default=RubricAnswerFormat,
         description="The response schema for the LLM.",
     )
@@ -196,7 +196,7 @@ class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase):
 
 class RubricPointwiseEvaluatorConfig(RubricEvaluatorConfigBase):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.RUBRIC_POINTWISE
-    llm_response_schema: type[BaseModel] | dict[str, Any] | None = Field(
+    llm_response_schema: type[BaseModel] | None = Field(
         default=RubricPointwiseAnswerFormat,
         description="The response schema for the LLM.",
     )

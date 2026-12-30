@@ -20,12 +20,11 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.types import AnswerEvaluatorTypes, result_type_registry
-from ragelo.utils import call_async_fn, describe_exception, get_placeholders_and_tags, warn_ignored_arguments
+from ragelo.utils import call_async_fn, get_placeholders_and_tags, warn_ignored_arguments
 
 logger = logging.getLogger(__name__)
 
 T_AnswerConfig = TypeVar("T_AnswerConfig", bound=BaseAnswerEvaluatorConfig)
-T_AnswerResult = TypeVar("T_AnswerResult", bound=AnswerEvaluatorResult | PairwiseGameEvaluatorResult)
 
 
 class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
@@ -124,88 +123,37 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             raise TypeError(f"can't evaluate a {type(evaluable).__name__} in an Answer Evaluator")
         return [self._with_guidelines(prompt) for prompt in prompts]
 
-    async def _evaluate_prompts(
-        self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]
-    ) -> AnswerEvaluatorResult | PairwiseGameEvaluatorResult:
+    async def _evaluate_prompts(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> T_Result:
         if isinstance(evaluable, PairwiseGame):
-            return await self.__evaluate_game(query, evaluable, prompts)
+            result = await self.__evaluate_game(query, evaluable, prompts)
+        else:
+            answer, usage = await self._call_judge(query, prompts[0])
+            result = self._build_result(query, evaluable, answer=answer, usage=usage)
+        return result if result.failed else await self._augment_judgment(result, query, evaluable)
+
+    def _get_identifiers(self, evaluable: Evaluable) -> dict[str, str]:
+        if isinstance(evaluable, PairwiseGame):
+            return {"agent_a": evaluable.agent_a_answer.agent, "agent_b": evaluable.agent_b_answer.agent}
         assert isinstance(evaluable, AgentAnswer)
-        return await self.__evaluate_answer(query, evaluable, prompts[0])
+        return {"agent": evaluable.agent}
 
-    async def __evaluate_answer(
-        self, query: Query, answer: AgentAnswer, prompt: LLMInputPrompt
-    ) -> AnswerEvaluatorResult:
-        evaluator_name = str(self.config.evaluator_name)
-        response_schema = self._resolve_response_schema(prompt)
-
-        exc = None
-        parsed_answer = None
-        usage = None
-        try:
-            llm_response = await self.llm_provider.call_async(input=prompt, response_schema=response_schema)  # type: ignore[arg-type]
-            usage = llm_response.usage
-            llm_response = self._process_answer(llm_response, query)
-            parsed_answer = llm_response.parsed_answer
-        except Exception as e:  # noqa: BLE001 - captured on the result as `exception`
-            exc = describe_exception(e)
-            logger.warning(f"Failed to generate answer for qid: {query.qid} and agent: {answer.agent}: {exc}")
-
-        result = AnswerEvaluatorResult(
-            qid=query.qid,
-            agent=answer.agent,
-            evaluator_name=evaluator_name,
-            answer=parsed_answer,  # type: ignore[arg-type]
-            exception=exc,
-            usage=usage,
-        )
-        return await self.__augment_if_evaluated(result, query, answer)
-
-    async def __evaluate_single_game(
-        self, query: Query, agent_a: str, agent_b: str, prompt: LLMInputPrompt
-    ) -> PairwiseGameEvaluatorResult:
-        evaluator_name = str(self.config.evaluator_name)
-        response_schema = self._resolve_response_schema(prompt)
-
-        exc = None
-        parsed_answer = None
-        usage = None
-        try:
-            llm_response = await self.llm_provider.call_async(input=prompt, response_schema=response_schema)  # type: ignore[arg-type]
-            usage = llm_response.usage
-            llm_response = self._process_answer(llm_response, query)
-            parsed_answer = llm_response.parsed_answer
-        except Exception as e:  # noqa: BLE001 - captured on the result as `exception`
-            exc = describe_exception(e)
-            logger.warning(f"Failed to evaluate game for qid: {query.qid} agents: ({agent_a}, {agent_b}): {exc}")
-
-        return PairwiseGameEvaluatorResult(
-            qid=query.qid,
-            agent_a=agent_a,
-            agent_b=agent_b,
-            evaluator_name=evaluator_name,
-            answer=parsed_answer,  # type: ignore[arg-type]
-            exception=exc,
-            usage=usage,
-        )
-
-    async def __evaluate_game(
-        self, query: Query, game: PairwiseGame, prompts: list[LLMInputPrompt]
-    ) -> PairwiseGameEvaluatorResult:
-        evaluator_name = str(self.config.evaluator_name)
+    async def __evaluate_game(self, query: Query, game: PairwiseGame, prompts: list[LLMInputPrompt]) -> T_Result:
         agent_a, agent_b = game.agent_a_answer.agent, game.agent_b_answer.agent
-        a_vs_b_result = await self.__evaluate_single_game(query, agent_a, agent_b, prompts[0])
-        b_vs_a_result = await self.__evaluate_single_game(query, agent_b, agent_a, prompts[1])
-        failed = next((r for r in (a_vs_b_result, b_vs_a_result) if r.failed), None)
-        if failed is not None:
-            return PairwiseGameEvaluatorResult(
+        orders = []
+        for prompt, (first, second) in zip(prompts, ((agent_a, agent_b), (agent_b, agent_a))):
+            answer, usage = await self._call_judge(query, prompt)
+            order = PairwiseGameEvaluatorResult(
                 qid=query.qid,
-                agent_a=agent_a,
-                agent_b=agent_b,
-                evaluator_name=evaluator_name,
-                exception=failed.exception or "One answer order returned no judgment",
-                a_vs_b_result=a_vs_b_result,
-                b_vs_a_result=b_vs_a_result,
+                agent_a=first,
+                agent_b=second,
+                evaluator_name=str(self.config.evaluator_name),
+                answer=answer,  # type: ignore[arg-type]
+                usage=usage,
             )
+            if order.failed:
+                raise ValueError("The judge returned no answer")
+            orders.append(order)
+        a_vs_b_result, b_vs_a_result = orders
 
         # Reconcile using weighted scores.
         # Positive margin = A is better; the reversed game's margin is negated
@@ -250,26 +198,16 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             else:
                 parent_answer = answer_source.model_copy(update={"winner": final_winner})
 
-        result = PairwiseGameEvaluatorResult(
-            qid=query.qid,
-            agent_a=agent_a,
-            agent_b=agent_b,
-            evaluator_name=evaluator_name,
+        return self._build_result(
+            query,
+            game,
             answer=parent_answer,
             usage=a_vs_b_result.usage + b_vs_a_result.usage if a_vs_b_result.usage and b_vs_a_result.usage else None,
             a_vs_b_result=a_vs_b_result,
             b_vs_a_result=b_vs_a_result,
         )
-        return await self.__augment_if_evaluated(result, query, game)
 
-    async def __augment_if_evaluated(
-        self, result: T_AnswerResult, query: Query, evaluable: Evaluable
-    ) -> T_AnswerResult:
-        if result.failed:
-            return result
-        return await self._augment_judgment(result, query, evaluable)
-
-    async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def _augment_judgment(self, result: T_Result, query: Query, evaluable: Evaluable) -> T_Result:
         """Extend a judgment with checks that need their own LLM calls. Only reached once the
         evaluable has been evaluated successfully.
         """
@@ -291,14 +229,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         if result.winner == "B":
             return -1.0
         return 0.0
-
-    def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel] | None:
-        schema = prompt.llm_response_schema or self.config.llm_response_schema
-        if schema is not None:
-            if isinstance(schema, type):
-                return schema
-            return None
-        return self.answer_format
 
     def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
         return list(query.answers.values())

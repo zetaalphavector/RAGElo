@@ -2,7 +2,12 @@ import pytest
 
 from ragelo import get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
-from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RetrievalEvaluationAnswer
+from ragelo.types.answer_formats import (
+    Criterion,
+    EvidenceRecallSchema,
+    PairwiseEvaluationAnswer,
+    RetrievalEvaluationAnswer,
+)
 from ragelo.types.formats import LLMResponseType
 
 VERDICTS = {
@@ -66,6 +71,33 @@ def test_one_query_is_evaluated_like_an_experiment(experiment, name):
 
     assert make_evaluator(name, Judge(VERDICTS[name])).evaluate_all_evaluables(query) == []
     assert all(name in item.evaluations for item in items.values())
+
+
+@pytest.mark.parametrize("name", ["rubric_pointwise", "rubric_pairwise"])
+def test_a_failed_check_does_not_stop_the_other_evaluations(experiment, llm_provider_mock, name):
+    async def fail_one_check(prompt, schema):
+        if schema is EvidenceRecallSchema:
+            if "Broken" in prompt.user_message:
+                raise RuntimeError("401 invalid key")
+            return LLMResponseType(raw_answer="", parsed_answer=schema(evaluations=[]))
+        texts = dict.fromkeys(("reasoning", "agent_a_assessment", "agent_b_assessment", "winner_reasoning"), "")
+        verdict = {**texts, "fulfillment": True, "winner": "A"}
+        return LLMResponseType(
+            raw_answer="", parsed_answer=schema(**{field: verdict for field in schema.model_fields})
+        )
+
+    for query, evidence in zip(experiment, ("Broken", "Paris")):
+        query.rubric = [Criterion(criterion_name="cited", short_question="Is it?", evidence=[evidence])]
+    llm_provider_mock.async_call_mocker.side_effect = fail_one_check
+    evaluator = get_answer_evaluator(name, llm_provider_mock, evidence_recall=True, rich_pairwise_output=False)
+
+    with pytest.warns(UserWarning, match="401 invalid key"):
+        failures = evaluator.evaluate_experiment(experiment)
+
+    assert {failure.qid for failure in failures} == {"0"}
+    query = experiment["1"]
+    items = query.answers if name == "rubric_pointwise" else query.pairwise_games
+    assert items and all(name in item.evaluations for item in items.values())
 
 
 def test_a_ranking_without_evaluated_games_is_an_error(experiment):

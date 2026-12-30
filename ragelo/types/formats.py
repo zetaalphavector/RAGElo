@@ -14,7 +14,7 @@ class LLMInputPrompt(BaseModel):
     system_prompt: str | None = None
     user_message: str | None = None
     messages: list[dict[str, str]] | None = None
-    llm_response_schema: type[BaseModel] | dict[str, Any] | None = None
+    llm_response_schema: type[BaseModel] | None = None
     questions: dict[str, dict[str, Any]] | None = None
     batch_key: str | None = None
 

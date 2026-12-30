@@ -1,15 +1,9 @@
 from __future__ import annotations
 
-from typing import cast
-
 from pydantic import BaseModel, Field, create_model
 
 from ragelo.evaluators.answer_evaluators.answer_context import add_context
-from ragelo.evaluators.answer_evaluators.base_answer_evaluator import (
-    AnswerEvaluatorFactory,
-    BaseAnswerEvaluator,
-    T_AnswerResult,
-)
+from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, BaseAnswerEvaluator
 from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     citation_quality_criterion,
     citation_quality_score,
@@ -148,7 +142,9 @@ class RubricPointwiseEvaluator(
             ),
         )
 
-    async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def _augment_judgment(
+        self, result: AnswerEvaluatorResult, query: Query, evaluable: Evaluable
+    ) -> AnswerEvaluatorResult:
         if not self.config.evidence_recall and not self.config.citation_quality:
             return result
         answer_format = result.answer
@@ -194,4 +190,4 @@ class RubricPointwiseEvaluator(
                 "citation_quality": citation_quality_result,
             }
         )
-        return cast(T_AnswerResult, result.model_copy(update={"answer": updated_answer}))
+        return result.model_copy(update={"answer": updated_answer})
