@@ -16,7 +16,7 @@ from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
 from ragelo.types.query import Query
 from ragelo.types.results import PairwiseGameEvaluatorResult
 from ragelo.types.types import AgentRankerTypes
-from ragelo.utils import get_pbar
+from ragelo.utils import call_async_fn, get_pbar
 
 if TYPE_CHECKING:
     from ragelo.evaluators.answer_evaluators import BaseAnswerEvaluator
@@ -131,7 +131,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 lost_games.append((qid, agent_b))
         return lost_games
 
-    async def run_single_game(
+    def run_single_game(
         self,
         query: Query,
         agent_a: str,
@@ -141,6 +141,20 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         experiment: Experiment | None = None,
     ) -> PairwiseGameEvaluatorResult:
         """Run a single pairwise game between two agents on a query."""
+        return call_async_fn(
+            self.run_single_game_async, query, agent_a, agent_b, answer_evaluator, retrieval_evaluator, experiment
+        )
+
+    async def run_single_game_async(
+        self,
+        query: Query,
+        agent_a: str,
+        agent_b: str,
+        answer_evaluator: BaseAnswerEvaluator,
+        retrieval_evaluator: BaseRetrievalEvaluator | None = None,
+        experiment: Experiment | None = None,
+    ) -> PairwiseGameEvaluatorResult:
+        """Plays one game between two agents."""
         if not answer_evaluator.config.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
         if agent_a not in query.answers:
@@ -148,47 +162,36 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if agent_b not in query.answers:
             raise ValueError(f"Agent {agent_b} not found in query")
 
-        answer_a = query.answers[agent_a]
-        answer_b = query.answers[agent_b]
-
         if retrieval_evaluator:
-            retrieval_evaluator.evaluate_all_evaluables(query, n_threads=10)
+            await retrieval_evaluator.evaluate_all_evaluables_async(query, n_threads=10)
             if experiment:
                 experiment.save()
 
-        game = PairwiseGame(
-            qid=query.qid,
-            agent_a_answer=answer_a,
-            agent_b_answer=answer_b,
-        )
-        evaluation = await answer_evaluator.evaluate_async((query, game))
-        assert isinstance(evaluation, PairwiseGameEvaluatorResult)
-        if evaluation.failed:
-            raise ValueError(
-                f"Failed to evaluate game on qid={query.qid} between {agent_a} and {agent_b}: {evaluation.exception}"
-            )
-        query.pairwise_games[game.game_id] = game
-        winner = evaluation.winner
-        assert winner is not None
-        score_val = self.score_map[winner]
-        game_agent_a = game.agent_a_answer.agent
-        game_agent_b = game.agent_b_answer.agent
+        answer_a, answer_b = query.answers[agent_a], query.answers[agent_b]
+        evaluation = await answer_evaluator.evaluate_async(query, answer_a=answer_a, answer_b=answer_b)
+        self.__add_game(query, evaluation, experiment)
+        return evaluation
 
-        if winner == "A":
-            self.wins[game_agent_a] = self.wins.get(game_agent_a, 0) + 1
-            self.losses[game_agent_b] = self.losses.get(game_agent_b, 0) + 1
-        elif winner == "B":
-            self.wins[game_agent_b] = self.wins.get(game_agent_b, 0) + 1
-            self.losses[game_agent_a] = self.losses.get(game_agent_a, 0) + 1
+    def __add_game(self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None) -> None:
+        """Stores a game and updates the ratings."""
+        agent_a, agent_b, winner = evaluation.agent_a, evaluation.agent_b, evaluation.winner
+        assert winner is not None
+        game = PairwiseGame(
+            qid=query.qid, agent_a_answer=query.answers[agent_a], agent_b_answer=query.answers[agent_b]
+        )
+        query.pairwise_games[game.game_id] = game
+        if winner == "C":
+            self.ties[agent_a] = self.ties.get(agent_a, 0) + 1
+            self.ties[agent_b] = self.ties.get(agent_b, 0) + 1
         else:
-            self.ties[game_agent_a] = self.ties.get(game_agent_a, 0) + 1
-            self.ties[game_agent_b] = self.ties.get(game_agent_b, 0) + 1
-        self.games.append((query.qid, game_agent_a, game_agent_b, winner))
-        self.update_rankings(game_agent_a, game_agent_b, score_val)
+            won, lost = (agent_a, agent_b) if winner == "A" else (agent_b, agent_a)
+            self.wins[won] = self.wins.get(won, 0) + 1
+            self.losses[lost] = self.losses.get(lost, 0) + 1
+        self.games.append((query.qid, agent_a, agent_b, winner))
+        self.update_rankings(agent_a, agent_b, self.score_map[winner])
         self.total_games += 1
         if experiment is not None:
             experiment.add_evaluation((query, game), evaluation, exist_ok=True, should_print=False)
-        return evaluation
 
     def update_rankings(self, agent_a: str, agent_b: str, score_val: float) -> tuple[float, float]:
         """Apply ELO formula to update agent ratings after a game."""
@@ -247,7 +250,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         radius = (z * math.sqrt((phat * (1 - phat) + (z * z) / (4.0 * n)) / n)) / denom
         return (max(0.0, center - radius), min(1.0, center + radius))
 
-    async def add_agent_without_games(
+    def add_agent_without_games(
         self,
         experiment: Experiment,
         new_agent: str,
@@ -262,6 +265,24 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         - Pick up to 3 informative opponents and high-entropy questions.
         - Stop early when Wilson CI is sufficiently tight or max budget reached.
         """
+        return call_async_fn(
+            self.add_agent_without_games_async,
+            experiment,
+            new_agent,
+            answer_evaluator,
+            retrieval_evaluator,
+            agent_callable,
+        )
+
+    async def add_agent_without_games_async(
+        self,
+        experiment: Experiment,
+        new_agent: str,
+        answer_evaluator: BaseAnswerEvaluator,
+        retrieval_evaluator: BaseRetrievalEvaluator | None = None,
+        agent_callable: Callable[[str, str], Awaitable[tuple[str, list[Any]]]] | None = None,
+    ) -> EloTournamentResult:
+        """Estimates the Elo rating of a new agent."""
         if not answer_evaluator.config.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
 
@@ -387,7 +408,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if retrieval_evaluator:
             retrieval_qids = {qid for qid, _ in candidate_games if new_agent in queries_by_id[qid].answers}
             for qid in retrieval_qids:
-                retrieval_evaluator.evaluate_all_evaluables(queries_by_id[qid], n_threads=10)
+                await retrieval_evaluator.evaluate_all_evaluables_async(queries_by_id[qid], n_threads=10)
             if experiment:
                 experiment.save()
 
@@ -408,69 +429,27 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         for batch_start in range(0, len(valid_games), batch_size):
             batch = valid_games[batch_start : batch_start + batch_size]
 
-            # Run LLM evaluations in parallel within the batch
-            batch_context: list[tuple[Query, PairwiseGame, str]] = []
-            eval_coros: list[Any] = []
-            for qid, opp in batch:
-                query = queries_by_id[qid]
-                game = PairwiseGame(
-                    qid=qid,
-                    agent_a_answer=query.answers[new_agent],
-                    agent_b_answer=query.answers[opp],
-                )
-                batch_context.append((query, game, opp))
-                eval_coros.append(answer_evaluator.evaluate_async((query, game)))
+            evaluations = await asyncio.gather(
+                *(
+                    answer_evaluator.evaluate_async(
+                        queries_by_id[qid],
+                        answer_a=queries_by_id[qid].answers[new_agent],
+                        answer_b=queries_by_id[qid].answers[opp],
+                    )
+                    for qid, opp in batch
+                ),
+                return_exceptions=True,
+            )
 
-            eval_results = await asyncio.gather(*eval_coros, return_exceptions=True)
-
-            # Apply ELO updates sequentially
-            for (query, game, opp), eval_result in zip(batch_context, eval_results):
+            for (qid, _), evaluation in zip(batch, evaluations):
                 pbar.update()
-                if isinstance(eval_result, BaseException):
-                    logger.warning(
-                        f"Failed to run game on qid={query.qid} between {new_agent} and {opp}: {eval_result}"
-                    )
+                if isinstance(evaluation, BaseException):
+                    logger.warning(str(evaluation))
                     continue
-
-                assert isinstance(eval_result, PairwiseGameEvaluatorResult)
-                if eval_result.failed:
-                    logger.warning(
-                        f"Evaluation failed on qid={query.qid} between {new_agent} and {opp}: {eval_result.exception}"
-                    )
-                    continue
-
-                query.pairwise_games[game.game_id] = game
-                winner = eval_result.winner
-                assert winner is not None
-                score_val = self.score_map[winner]
-                game_agent_a = game.agent_a_answer.agent
-                game_agent_b = game.agent_b_answer.agent
-
-                if winner == "A":
-                    self.wins[game_agent_a] = self.wins.get(game_agent_a, 0) + 1
-                    self.losses[game_agent_b] = self.losses.get(game_agent_b, 0) + 1
-                elif winner == "B":
-                    self.wins[game_agent_b] = self.wins.get(game_agent_b, 0) + 1
-                    self.losses[game_agent_a] = self.losses.get(game_agent_a, 0) + 1
-                else:
-                    self.ties[game_agent_a] = self.ties.get(game_agent_a, 0) + 1
-                    self.ties[game_agent_b] = self.ties.get(game_agent_b, 0) + 1
-
-                self.games.append((query.qid, game_agent_a, game_agent_b, winner))
-                self.update_rankings(game_agent_a, game_agent_b, score_val)
-                self.total_games += 1
-
-                if experiment is not None:
-                    experiment.add_evaluation(
-                        (query, game),
-                        eval_result,
-                        exist_ok=True,
-                        should_print=False,
-                    )
-
-                if winner == "A" and game_agent_a == new_agent or winner == "B" and game_agent_b == new_agent:
+                self.__add_game(queries_by_id[qid], evaluation, experiment)
+                if evaluation.winning_agent == new_agent:
                     observed_success_sum += 1.0
-                elif winner == "C":
+                elif evaluation.winning_agent is None:
                     observed_success_sum += 0.5
                 observed_games += 1
 

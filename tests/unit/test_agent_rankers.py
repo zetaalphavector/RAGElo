@@ -1,15 +1,38 @@
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock
-
 import pytest
 
+from ragelo import get_answer_evaluator, get_retrieval_evaluator
 from ragelo.agent_rankers.elo_ranker import EloRanker
-from ragelo.types.answer_formats import PairwiseEvaluationAnswer
+from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
+from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RetrievalEvaluationAnswer
 from ragelo.types.configurations import EloAgentRankerConfig
 from ragelo.types.evaluables import AgentAnswer, PairwiseGame
 from ragelo.types.experiment import Experiment
-from ragelo.types.results import PairwiseGameEvaluatorResult
+from ragelo.types.formats import LLMResponseType
+
+
+class Judge(BaseLLMProvider):
+    """Prefers the answer with the text `best`. Fails without one."""
+
+    def __init__(self, best: str | None = None):
+        self.best = best
+        self.calls = 0
+
+    async def call_async(self, input, response_schema=None) -> LLMResponseType:
+        self.calls += 1
+        if self.best is None:
+            raise TimeoutError("Timeout")
+        _, first, second = input.user_message.rsplit("Text of ", 2)
+        analysis = dict.fromkeys(("answer_a_analysis", "answer_b_analysis", "comparison_reasoning"), "")
+        winner = "A" if first.startswith(self.best) else "B" if second.startswith(self.best) else "C"
+        return LLMResponseType(raw_answer="", parsed_answer=PairwiseEvaluationAnswer(**analysis, winner=winner))
+
+
+def add_answers(experiment: Experiment, *agents: str) -> None:
+    for query in experiment:
+        for agent in agents:
+            query.add_agent_answer(AgentAnswer(qid=query.qid, agent=agent, text=f"Text of {agent}."), force=True)
 
 
 class TestEloRanker:
@@ -77,82 +100,39 @@ class TestEloRanker:
         assert game.agent_b_answer.agent == "a_agent"
         assert game.reversed is False
 
-    @pytest.mark.asyncio
-    async def test_run_single_game(self, elo_ranker, experiment):
-        query = experiment.queries["0"]
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
+    @pytest.mark.parametrize("agents", [("z_agent", "a_agent"), ("a_agent", "z_agent")])
+    def test_run_single_game(self, elo_ranker, experiment, agents):
+        add_answers(experiment, *agents)
+        query = experiment["0"]
 
-        mock_result = PairwiseGameEvaluatorResult(
-            qid="0",
-            agent_a="agent1",
-            agent_b="agent2",
-            evaluator_name="pairwise",
-            answer=PairwiseEvaluationAnswer(
-                answer_a_analysis="A is good",
-                answer_b_analysis="B is bad",
-                comparison_reasoning="A is better",
-                winner="A",
-            ),
-        )
-        mock_evaluator.evaluate_async = AsyncMock(return_value=mock_result)
-
-        result = await elo_ranker.run_single_game(
-            query=query,
-            agent_a="agent1",
-            agent_b="agent2",
-            answer_evaluator=mock_evaluator,
+        result = elo_ranker.run_single_game(
+            query, *agents, get_answer_evaluator("pairwise", Judge(best="z_agent")), experiment=experiment
         )
 
-        assert result.winner == "A"
-        assert len(elo_ranker.games) == 1
-        assert elo_ranker.games[0] == ("0", "agent1", "agent2", "A")
-        assert elo_ranker.wins["agent1"] == 1
-        assert elo_ranker.losses["agent2"] == 1
-        assert elo_ranker.games_played["agent1"] == 1
-        assert elo_ranker.games_played["agent2"] == 1
+        assert (result.agent_a, result.agent_b, result.winner) == ("a_agent", "z_agent", "B")
+        assert elo_ranker.games == [("0", "a_agent", "z_agent", "B")]
+        assert (elo_ranker.wins, elo_ranker.losses, elo_ranker.ties) == ({"z_agent": 1}, {"a_agent": 1}, {})
+        assert elo_ranker.games_played == {"a_agent": 1, "z_agent": 1}
         assert elo_ranker.total_games == 1
+        assert elo_ranker.agents_scores["z_agent"] > elo_ranker.initial_score > elo_ranker.agents_scores["a_agent"]
+        assert query.get_pairwise_game("a_agent", "z_agent").evaluations == {"pairwise": result}
 
-    @pytest.mark.asyncio
-    async def test_run_single_game_uses_canonical_game_order(self, elo_ranker, experiment):
-        query = experiment.queries["0"]
-        query.answers["z_agent"] = AgentAnswer(qid="0", agent="z_agent", text="Z answer")
-        query.answers["a_agent"] = AgentAnswer(qid="0", agent="a_agent", text="A answer")
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
-
-        async def mock_evaluate_async(eval_tuple):
-            game = eval_tuple[1]
-            assert game.agent_a_answer.agent == "a_agent"
-            assert game.agent_b_answer.agent == "z_agent"
-            return PairwiseGameEvaluatorResult(
-                qid="0",
-                agent_a=game.agent_a_answer.agent,
-                agent_b=game.agent_b_answer.agent,
-                evaluator_name="pairwise",
-                answer=PairwiseEvaluationAnswer(
-                    answer_a_analysis="A is bad",
-                    answer_b_analysis="B is good",
-                    comparison_reasoning="B is better",
-                    winner="B",
-                ),
-            )
-
-        mock_evaluator.evaluate_async = AsyncMock(side_effect=mock_evaluate_async)
-
-        result = await elo_ranker.run_single_game(
-            query=query,
-            agent_a="z_agent",
-            agent_b="a_agent",
-            answer_evaluator=mock_evaluator,
+    @pytest.mark.parametrize("path", ["single", "batch"])
+    def test_the_documents_are_evaluated_before_the_games(self, elo_ranker, experiment, llm_provider_mock, path):
+        add_answers(experiment, "agent1", "agent2")
+        judge = get_answer_evaluator("pairwise", Judge(best="agent2"))
+        llm_provider_mock.async_call_mocker.return_value = LLMResponseType(
+            raw_answer="", parsed_answer=RetrievalEvaluationAnswer(reasoning="Good.", score=1)
         )
+        retrieval_evaluator = get_retrieval_evaluator("reasoner", llm_provider_mock)
 
-        assert result.winner == "B"
-        assert elo_ranker.games[0] == ("0", "a_agent", "z_agent", "B")
-        assert elo_ranker.wins["z_agent"] == 1
-        assert elo_ranker.losses["a_agent"] == 1
-        assert elo_ranker.agents_scores["z_agent"] > elo_ranker.initial_score
-        assert elo_ranker.agents_scores["a_agent"] < elo_ranker.initial_score
+        if path == "single":
+            elo_ranker.run_single_game(experiment["0"], "agent1", "agent2", judge, retrieval_evaluator)
+        else:
+            elo_ranker.add_agent_without_games(experiment, "agent2", judge, retrieval_evaluator)
+
+        assert all("reasoner" in document.evaluations for document in experiment["0"].retrieved_docs.values())
+        assert elo_ranker.wins["agent2"] == elo_ranker.total_games > 0
 
     def test_opponent_info_value(self, elo_ranker):
         elo_ranker.add_new_agent("opp1")
@@ -196,168 +176,46 @@ class TestEloRanker:
         assert low == 0.0
         assert high == 1.0
 
-    @pytest.mark.asyncio
-    async def test_add_agent_without_games_no_opponents(self, elo_ranker, empty_experiment):
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
+    def test_add_agent_without_games_no_opponents(self, elo_ranker, empty_experiment):
+        judge = Judge()
 
-        result = await elo_ranker.add_agent_without_games(
-            experiment=empty_experiment,
-            new_agent="new_agent",
-            answer_evaluator=mock_evaluator,
+        result = elo_ranker.add_agent_without_games(
+            empty_experiment, "new_agent", get_answer_evaluator("pairwise", judge)
         )
 
-        assert "new_agent" in result.scores
-        assert result.scores["new_agent"] == float(elo_ranker.initial_score)
-        assert result.games_played["new_agent"] == 0
+        assert result.scores == {"new_agent": float(elo_ranker.initial_score)}
+        assert result.games_played == {"new_agent": 0}
+        assert judge.calls == 0
 
-    @pytest.mark.asyncio
-    async def test_add_agent_without_games_plays_games(self, elo_ranker, experiment):
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
+    @pytest.mark.parametrize("new_agent", ["a_new_agent", "z_new_agent"])
+    def test_add_agent_without_games_plays_games(self, elo_ranker, experiment, new_agent):
+        add_answers(experiment, "agent1", "agent2", new_agent)
+        judge = Judge(best=new_agent)
 
-        call_count = 0
+        result = elo_ranker.add_agent_without_games(experiment, new_agent, get_answer_evaluator("pairwise", judge))
 
-        async def mock_evaluate_async(eval_tuple):
-            nonlocal call_count
-            call_count += 1
-            game = eval_tuple[1]
-            winner = "A" if game.agent_a_answer.agent == "new_agent" else "B"
-            return PairwiseGameEvaluatorResult(
-                qid=eval_tuple[0].qid,
-                agent_a=game.agent_a_answer.agent,
-                agent_b=game.agent_b_answer.agent,
-                evaluator_name="pairwise",
-                answer=PairwiseEvaluationAnswer(
-                    answer_a_analysis="A is good",
-                    answer_b_analysis="B is bad",
-                    comparison_reasoning="A is better",
-                    winner=winner,
-                ),
-            )
+        assert result.scores[new_agent] > elo_ranker.initial_score
+        assert result.total_games == len(elo_ranker.games) == judge.calls / 2 > 0
+        assert result.wins[new_agent] == result.games_played[new_agent] == result.total_games
+        games = [game for query in experiment for game in query.pairwise_games.values() if game.evaluations]
+        assert len(games) == result.total_games
+        assert all(game.evaluations["pairwise"].winning_agent == new_agent for game in games)
 
-        mock_evaluator.evaluate_async = AsyncMock(side_effect=mock_evaluate_async)
-
-        # Add the new agent's answers to the experiment queries so games can be played
-        for qid, query in experiment.queries.items():
-            query.answers["new_agent"] = AgentAnswer(qid=qid, agent="new_agent", text="New agent answer")
-
-        result = await elo_ranker.add_agent_without_games(
-            experiment=experiment,
-            new_agent="new_agent",
-            answer_evaluator=mock_evaluator,
-        )
-
-        assert "new_agent" in result.scores
-        assert call_count > 0
-        # New agent always wins → score should be above initial
-        assert result.scores["new_agent"] >= elo_ranker.initial_score
-        assert result.total_games == call_count
-        assert elo_ranker.total_games == call_count
-
-        queries_with_games = [q for q in experiment.queries.values() if q.pairwise_games]
-        assert len(queries_with_games) > 0
-        for query in queries_with_games:
-            for game in query.pairwise_games.values():
-                assert "new_agent" in (game.agent_a_answer.agent, game.agent_b_answer.agent)
-
-    @pytest.mark.asyncio
-    async def test_add_agent_without_games_uses_canonical_game_order(self, elo_ranker, empty_experiment):
-        qid = empty_experiment.add_query("Question?", query_id="q0")
-        empty_experiment.add_agent_answer(AgentAnswer(qid=qid, agent="a_agent", text="A answer"))
-        empty_experiment.add_agent_answer(AgentAnswer(qid=qid, agent="z_new_agent", text="Z answer"))
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
-
-        async def mock_evaluate_async(eval_tuple):
-            game = eval_tuple[1]
-            assert game.agent_a_answer.agent == "a_agent"
-            assert game.agent_b_answer.agent == "z_new_agent"
-            return PairwiseGameEvaluatorResult(
-                qid=eval_tuple[0].qid,
-                agent_a=game.agent_a_answer.agent,
-                agent_b=game.agent_b_answer.agent,
-                evaluator_name="pairwise",
-                answer=PairwiseEvaluationAnswer(
-                    answer_a_analysis="A is bad",
-                    answer_b_analysis="B is good",
-                    comparison_reasoning="B is better",
-                    winner="B",
-                ),
-            )
-
-        mock_evaluator.evaluate_async = AsyncMock(side_effect=mock_evaluate_async)
-
-        result = await elo_ranker.add_agent_without_games(
-            experiment=empty_experiment,
-            new_agent="z_new_agent",
-            answer_evaluator=mock_evaluator,
-        )
-
-        assert result.scores["z_new_agent"] > elo_ranker.initial_score
-        assert elo_ranker.wins["z_new_agent"] == 1
-        assert elo_ranker.losses["a_agent"] == 1
-        assert elo_ranker.games[0] == ("q0", "a_agent", "z_new_agent", "B")
-        assert elo_ranker.games_played["z_new_agent"] == 1
-        assert elo_ranker.games_played["a_agent"] == 1
-
-    @pytest.mark.asyncio
-    async def test_run_single_game_stores_game_on_query(self, elo_ranker, experiment):
-        query = experiment.queries["0"]
-        mock_evaluator = MagicMock()
-        mock_evaluator.config.pairwise = True
-
-        mock_result = PairwiseGameEvaluatorResult(
-            qid="0",
-            agent_a="agent1",
-            agent_b="agent2",
-            evaluator_name="pairwise",
-            answer=PairwiseEvaluationAnswer(
-                answer_a_analysis="A is good",
-                answer_b_analysis="B is bad",
-                comparison_reasoning="A is better",
-                winner="A",
-            ),
-        )
-        mock_evaluator.evaluate_async = AsyncMock(return_value=mock_result)
-
-        await elo_ranker.run_single_game(
-            query=query,
-            agent_a="agent1",
-            agent_b="agent2",
-            answer_evaluator=mock_evaluator,
-            experiment=experiment,
-        )
-
-        game_key = "-".join(sorted(["agent1", "agent2"]))
-        assert game_key in query.pairwise_games
-        game = query.pairwise_games[game_key]
-        assert game.agent_a_answer.agent == "agent1"
-        assert game.agent_b_answer.agent == "agent2"
-        assert "pairwise" in game.evaluations
-
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["single", "batch"])
-    async def test_a_failed_replay_keeps_the_stored_verdict(
-        self, elo_ranker, experiment, pairwise_answer_evaluation, path
-    ):
+    def test_a_failed_replay_keeps_the_stored_verdict(self, elo_ranker, experiment, pairwise_answer_evaluation, path):
         query = experiment["0"]
         game = query.add_pairwise_game("agent1", "agent2")
         experiment.add_evaluation((query, game), pairwise_answer_evaluation)
-        failure = PairwiseGameEvaluatorResult(
-            qid="0", agent_a="agent1", agent_b="agent2", evaluator_name="pairwise", exception="Timeout"
-        )
-        failing_evaluator = MagicMock()
-        failing_evaluator.config.pairwise = True
-        failing_evaluator.evaluate_async = AsyncMock(return_value=failure)
+        judge = Judge()
+        evaluator = get_answer_evaluator("pairwise", judge)
 
         if path == "single":
             with pytest.raises(ValueError, match="Timeout"):
-                await elo_ranker.run_single_game(query, "agent1", "agent2", failing_evaluator, experiment=experiment)
+                elo_ranker.run_single_game(query, "agent1", "agent2", evaluator, experiment=experiment)
         else:
-            await elo_ranker.add_agent_without_games(experiment, "agent2", failing_evaluator)
+            elo_ranker.add_agent_without_games(experiment, "agent2", evaluator)
 
-        failing_evaluator.evaluate_async.assert_awaited()
+        assert judge.calls > 0
         assert query.get_pairwise_game("agent1", "agent2").evaluations == {"pairwise": pairwise_answer_evaluation}
 
     def test_a_reloaded_game_in_reverse_order_keeps_its_winner(

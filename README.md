@@ -353,6 +353,13 @@ experiment.get_results("results.csv")  # Writes a CSV file
 df = pandas.DataFrame(experiment.get_results())  # Or use the rows directly
 ```
 
+In async code, add `_async` to the name of the method. The arguments are the same:
+
+```python
+result = await retrieval_evaluator.evaluate_async(query, document)
+failures = await answer_evaluator.evaluate_experiment_async(experiment)
+```
+
 ### ⚖️ Comparing two retrieval systems end-to-end
 
 To A/B test retrieval systems, wrap each one in the `Retriever` protocol: any object with an async `retrieve(query, top_k)` method returning ranked `RetrievedDocument`s. `Experiment.run_retrievers` pools whatever they return, a retrieval evaluator evaluates the pool, and `compare_retrieval` reports the paired difference (metrics require `pip install 'ragelo[eval]'`):
@@ -401,14 +408,12 @@ Instead of running a full tournament, you can rank agents incrementally — run 
 
 ```python
 from ragelo import get_agent_ranker, get_answer_evaluator
-from ragelo.utils import call_async_fn
 
 elo = get_agent_ranker("elo")
 answer_evaluator = get_answer_evaluator("pairwise", llm_provider="openai")
 
 # Run a single game between two agents on a query
-result = call_async_fn(
-    elo.run_single_game,
+result = elo.run_single_game(
     query=query,
     agent_a="agent1",
     agent_b="agent2",
@@ -417,8 +422,7 @@ result = call_async_fn(
 print(elo.agents_scores)  # updated Elo ratings
 
 # Rank a new agent with minimal games (picks informative opponents automatically)
-tournament = call_async_fn(
-    elo.add_agent_without_games,
+tournament = elo.add_agent_without_games(
     experiment=experiment,
     new_agent="agent3",
     answer_evaluator=answer_evaluator,

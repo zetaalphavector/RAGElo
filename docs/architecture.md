@@ -66,7 +66,7 @@ flowchart TB
 | artifact → judge | `Query.rubric` | A rubric on the query is persisted, reviewable, and shared by every judge that grades against it, rather than being private to one evaluator instance. |
 | caller → experiment | `Experiment.add_query` idempotence | Re-adding an existing query keeps the stored query and everything accumulated on it (documents, rubric, evaluations); `force=True` replaces it. A harness can re-declare its query set every run without discarding paid-for judgements or keeping documents retrieved for a since-edited query. |
 | retriever → experiment | the `Retriever` protocol returning `RetrievedDocument`s | `run_retrievers` records the mapping key as the agent name and pools by `did`, so one judgement serves every system that surfaced the document. A `did` arriving with different text raises rather than silently merging two corpora. |
-| generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any evaluation starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
+| generator → artifact | `_prepare_experiment` / `_prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any evaluation starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
 | inputs → judgment | `EvaluatorResult.fingerprint` | A judgment is only valid for the inputs behind it. The fingerprint is a hash of the prompts, the response schema, the model, the rubric and the built-in criteria. A run evaluates again only what has another fingerprint. Documents in the prompt count too: if new documents enter the prompt of a game, that game is evaluated again. |
 | judgment → storage slot | `Query.add_evaluation` | An evaluable keeps one judgment per evaluator. A judgment with the same fingerprint replaces the stored one only with `force=True`. The results file keeps the older ones too, and a reload takes the last one. A judgment without a fingerprint comes from a version before 0.8.0, and is reused. A failed judgment never replaces another one. |
 | judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so it cannot say what one judge asks for. `result_type` in the config replaces `answer_format`. |
@@ -100,11 +100,11 @@ judgement serves every system that surfaced that document.
 
 ### Artifact production is a phase, not a side effect
 
-`evaluate_experiment` and `evaluate_all_evaluables` run `prepare_experiment` / `prepare_query`
+`evaluate_experiment` and `evaluate_all_evaluables` run `_prepare_experiment` / `_prepare_query`
 before evaluating. `BaseEvaluator` declares both as no-ops; an evaluator that grades against data it
 can generate overrides them, and the rubric evaluators do so by delegating to `RubricGenerator`.
 
-The ordering is the point. Generation used to happen inside `evaluate_async`, so the first
+The ordering is the point. Generation used to happen inside each evaluation, so the first
 evaluable to reach a query created the rubric that the rest were graded against, concurrently with
 evaluating. Now every rubric exists, is persisted and can be edited before the first judgment is
 asked for. Evaluating one evaluable directly, without the phase, raises and names the ways to supply a
@@ -113,7 +113,7 @@ rubric rather than quietly generating one.
 Per-evaluable work that genuinely needs its own LLM calls has its own hook, `_augment_judgment`,
 reached only after the evaluable has been evaluated successfully. That is how the built-in
 evidence-recall and citation-quality criteria attach. Neither rubric evaluator overrides
-`evaluate_async` any more, so neither can bypass the judgment cache or swallow an exception.
+`_evaluate_pair`, so neither can bypass the judgment cache or swallow an exception.
 
 ### The context of an answer is quoted, cut and appended in one place
 

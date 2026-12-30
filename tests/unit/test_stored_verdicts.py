@@ -84,9 +84,12 @@ def test_a_forced_verdict_survives_a_reload(experiment_config, name, scope):
         experiment.save()
     else:
         make_evaluator(name, Judge("not saved yet"), force=True).evaluate_all_evaluables(query)
-        pairs = [(query, item) for item in items(query) if item.evaluations]
-        for pair, result in evaluator.run_evaluations(pairs):
-            experiment.add_evaluation(pair, result, force=True)
+        for item in (item for item in items(query) if item.evaluations):
+            answers = (
+                {"answer_a": item.agent_a_answer, "answer_b": item.agent_b_answer} if name == "rubric_pairwise" else {}
+            )
+            result = evaluator.evaluate(query, **answers) if answers else evaluator.evaluate(query, item)
+            experiment.add_evaluation((query, item), result, force=True)
         experiment.save()
 
     in_memory = verdicts(experiment, "0")
@@ -188,7 +191,8 @@ def test_a_failed_judgment_never_replaces_a_verdict(experiment_config, name):
     evaluables = {"reasoner": query.retrieved_docs["0"], "pairwise": game, "rubric_pointwise": query.answers["agent1"]}
     pair = (query, evaluables[name])
     failing_evaluator = make_evaluator(name, Judge(None), force=True)
-    [(_, failure)] = failing_evaluator.run_evaluations([pair])
+    with pytest.warns(UserWarning, match="evaluations failed"):
+        failure = failing_evaluator.evaluate_all_evaluables(query)[0]
 
     experiment.add_evaluation(pair, failure)
     make_evaluator(name, Judge("good")).evaluate_experiment(experiment)

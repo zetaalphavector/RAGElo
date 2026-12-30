@@ -46,18 +46,18 @@ class RubricEvaluatorMixin:
             query.rubric = self.config.rubrics[query.qid]
         return query.rubric
 
-    def prepare_experiment(self, experiment: Experiment) -> None:
+    async def _prepare_experiment(self, experiment: Experiment) -> None:
         contexts = {}
         for query in experiment:
             self._rubric_for(query)
             context = self._rubric_conversation_context(query)
             if context:
                 contexts[query.qid] = context
-        self.rubric_generator.generate_experiment(experiment, conversation_contexts=contexts)
+        await self.rubric_generator.generate_experiment_async(experiment, conversation_contexts=contexts)
 
-    def prepare_query(self, query: Query) -> None:
+    async def _prepare_query(self, query: Query) -> None:
         if not self._rubric_for(query):
-            query.rubric = self.rubric_generator.generate(query, self._rubric_conversation_context(query))
+            query.rubric = await self.rubric_generator.generate_async(query, self._rubric_conversation_context(query))
 
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return []
@@ -78,10 +78,9 @@ class RubricEvaluatorMixin:
         fingerprint = query.rubric_fingerprint
         if fingerprint is None:
             raise RuntimeError(
-                f"Query {query.qid} has no rubric to grade against. Rubrics are produced by "
-                "prepare_experiment() / prepare_query(), which evaluate_experiment() and "
-                "evaluate_all_evaluables() run for you. Evaluating a single evaluable directly needs "
-                "query.rubric set, config.rubrics, or a RubricGenerator run first."
+                f"Query {query.qid} has no rubric. `evaluate` does not generate one. Set `query.rubric`, pass "
+                "`rubrics` to the evaluator, or generate them with `get_rubric_generator`. "
+                "`evaluate_experiment` and `evaluate_all_evaluables` generate missing rubrics."
             )
         if fingerprint not in self.answer_schema_cache:
             self.answer_schema_cache[fingerprint] = self._build_evaluation_schema(query.rubric)

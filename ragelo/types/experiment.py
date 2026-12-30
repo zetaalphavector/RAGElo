@@ -325,9 +325,14 @@ class Experiment:
         Skips pairs already in `retrieval_systems` and saves per fetch, so a re-run only fetches
         what is missing. Failed fetches raise RuntimeError once everything else is pooled.
         """
-        call_async_fn(self.__run_retrievers_async, retrievers, top_k, n_threads)
+        call_async_fn(self.run_retrievers_async, retrievers, top_k, n_threads)
 
-    async def __run_retrievers_async(self, retrievers: Mapping[str, Retriever], top_k: int, n_threads: int) -> None:
+    async def run_retrievers_async(self, retrievers: Mapping[str, Retriever], top_k: int, n_threads: int = 1) -> None:
+        """Adds the documents of each retriever to every query.
+
+        Raises:
+            RuntimeError: At the end, if some calls failed.
+        """
         semaphore = asyncio.Semaphore(n_threads)
 
         async def fetch(query: Query, name: str, retriever: Retriever):

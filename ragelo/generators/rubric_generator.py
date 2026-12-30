@@ -119,41 +119,33 @@ class RubricGenerator:
         conversation_contexts: dict[str, list[ChatMessage]] | None = None,
     ) -> None:
         """Writes `query.rubric` for every query in the experiment that does not have one."""
-        n_threads = n_threads or self.config.n_processes
-        failures: list[tuple[str, Exception]] = call_async_fn(
-            self._generate_experiment_async,
-            experiment,
-            n_threads,
-            force or self.config.force,
-            conversation_contexts or {},
-        )
-        if should_save:
-            experiment.save()
-        if failures:
-            qid, error = failures[0]
-            raise RuntimeError(
-                f"{len(failures)} queries have no rubric, first: {qid}: {error!r}. "
-                "Generated rubrics are saved, so re-running only retries these."
-            )
+        call_async_fn(self.generate_experiment_async, experiment, n_threads, force, should_save, conversation_contexts)
 
-    async def _generate_experiment_async(
+    async def generate_experiment_async(
         self,
         experiment: Experiment,
-        n_threads: int,
-        force: bool,
-        conversation_contexts: dict[str, list[ChatMessage]],
-    ) -> list[tuple[str, Exception]]:
+        n_threads: int | None = None,
+        force: bool = False,
+        should_save: bool = True,
+        conversation_contexts: dict[str, list[ChatMessage]] | None = None,
+    ) -> None:
+        """Writes a rubric for each query without one.
+
+        Raises:
+            RuntimeError: At the end, if some queries still have no rubric.
+        """
+        conversation_contexts = conversation_contexts or {}
+        force = force or self.config.force
         queries = [q for q in experiment if force or not q.rubric]
         if not queries:
             logger.info(f"All {len(list(experiment))} queries already have a rubric.")
-            return []
         pbar = get_pbar(
             len(queries),
             self.config.rich_print,
             desc="Generating rubrics",
-            disable=not self.config.use_progress_bar,
+            disable=not queries or not self.config.use_progress_bar,
         )
-        semaphore = asyncio.Semaphore(n_threads)
+        semaphore = asyncio.Semaphore(n_threads or self.config.n_processes)
         failures: list[tuple[str, Exception]] = []
 
         async def generate_one(query: Query) -> None:
@@ -167,7 +159,14 @@ class RubricGenerator:
 
         await asyncio.gather(*(generate_one(q) for q in queries))
         pbar.close()
-        return failures
+        if should_save:
+            experiment.save()
+        if failures:
+            qid, error = failures[0]
+            raise RuntimeError(
+                f"{len(failures)} queries have no rubric, first: {qid}: {error!r}. "
+                "Generated rubrics are saved, so re-running only retries these."
+            )
 
     def _build_message(self, query: Query, conversation_context: list[ChatMessage] | None) -> LLMInputPrompt:
         context: dict[str, Any] = {

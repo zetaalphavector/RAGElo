@@ -69,6 +69,38 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         Returns:
             The result of the evaluation.
         """
+        return call_async_fn(
+            self.evaluate_async,
+            query,
+            answer,
+            answer_a,
+            answer_b,
+            retrieved_documents,
+            document_metadata,
+            query_metadata,
+            answer_metadata,
+            answer_a_metadata,
+            answer_b_metadata,
+        )
+
+    async def evaluate_async(
+        self,
+        query: Query | str,
+        answer: AgentAnswer | str | None = None,
+        answer_a: AgentAnswer | str | None = None,
+        answer_b: AgentAnswer | str | None = None,
+        retrieved_documents: list[Document | str] | str | None = None,
+        document_metadata: list[dict[str, Any]] | None = None,
+        query_metadata: dict[str, Any] | None = None,
+        answer_metadata: dict[str, Any] | None = None,
+        answer_a_metadata: dict[str, Any] | None = None,
+        answer_b_metadata: dict[str, Any] | None = None,
+    ) -> T_Result:
+        """Evaluates one answer or one game.
+
+        Raises:
+            ValueError: If the evaluation fails.
+        """
         query = Query.build(query, query_metadata)
 
         if isinstance(retrieved_documents, str):
@@ -80,7 +112,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             )
             query.retrieved_docs = retrieved_and_assembled_docs
 
-        agent: str | tuple[str, str]
         evaluable: AgentAnswer | PairwiseGame
 
         if self.config.pairwise:
@@ -88,7 +119,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 raise ValueError(f"{self.config.evaluator_name} compares two answers. Pass `answer_a` and `answer_b`.")
             answer_a = AgentAnswer.assemble_answer(answer_a, query.qid, "answer_a", answer_a_metadata)
             answer_b = AgentAnswer.assemble_answer(answer_b, query.qid, "answer_b", answer_b_metadata)
-            agent = (answer_a.agent, answer_b.agent)
             evaluable = PairwiseGame(
                 qid=query.qid,
                 agent_a_answer=answer_a,
@@ -98,12 +128,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             if answer is None:
                 raise ValueError(f"{self.config.evaluator_name} evaluates one answer. Pass `answer`.")
             evaluable = AgentAnswer.assemble_answer(answer, query.qid, metadata=answer_metadata)
-            agent = evaluable.agent
-        result = call_async_fn(self.evaluate_async, (query, evaluable))
-
-        if result.failed:
-            raise ValueError(f"Failed to evaluate qid: {query.qid} agent(s): {agent}. Exception: {result.exception}")
-        return result
+        return await self._evaluate_or_raise(query, evaluable)
 
     def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
         """Builds one prompt for an answer, and one for each order of a game."""

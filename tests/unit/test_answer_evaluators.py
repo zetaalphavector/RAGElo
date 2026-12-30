@@ -847,7 +847,7 @@ class TestRubricPairwiseEvaluator:
 
         query.add_agent_answer(answer_a, force=True)
         query.add_agent_answer(answer_b, force=True)
-        evaluator.prepare_query(query)
+        evaluator.rubric_generator.generate(query, evaluator._rubric_conversation_context(query))
 
         criteria_call = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         assert "[Conversation Context]" in criteria_call.user_message
@@ -1110,7 +1110,7 @@ class TestRubricArtifact:
             llm_provider=llm_provider_mock,
         )
         query = experiment["0"]
-        with pytest.raises(RuntimeError, match="prepare_query"):
+        with pytest.raises(RuntimeError, match="get_rubric_generator"):
             evaluator.evaluate(query, query.answers["agent1"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
 
@@ -1699,7 +1699,11 @@ class TestGameOrder:
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=prefer_best)
         evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
 
-        [(_, result)] = evaluator.run_evaluations([(Query(qid="0", query="Which one?"), game)])
+        query = Query(qid="0", query="Which one?", pairwise_games={game.game_id: game})
+
+        evaluator.evaluate_all_evaluables(query)
+
+        result = query.pairwise_games[game.game_id].evaluations["pairwise"]
 
         assert orders == [True, False]
         assert (result.agent_a, result.agent_b, result.winner) == ("z", "a", "A")

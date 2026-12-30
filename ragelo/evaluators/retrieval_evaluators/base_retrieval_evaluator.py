@@ -84,13 +84,23 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             query_metadata (dict[str, Any] | None): The metadata for the query.
             doc_metadata (dict[str, Any] | None): The metadata for the document.
         """
+        return call_async_fn(self.evaluate_async, query, document, query_metadata, doc_metadata)
+
+    async def evaluate_async(
+        self,
+        query: Query | str,
+        document: Document | str,
+        query_metadata: dict[str, Any] | None = None,
+        doc_metadata: dict[str, Any] | None = None,
+    ) -> RetrievalEvaluatorResult:
+        """Evaluates one document for a query.
+
+        Raises:
+            ValueError: If the evaluation fails.
+        """
         query = Query.build(query, query_metadata)
         document = Document.build(document, query.qid, metadata=doc_metadata)
-        result = call_async_fn(self.evaluate_async, (query, document))
-
-        if result.failed:
-            raise ValueError(f"Failed to evaluate qid: {query.qid} did: {document.did}. Exception: {result.exception}")
-        return result
+        return await self._evaluate_or_raise(query, document)
 
     def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
         if not isinstance(evaluable, Document):

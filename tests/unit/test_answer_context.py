@@ -1,4 +1,3 @@
-import asyncio
 import re
 import sys
 from datetime import date
@@ -10,7 +9,7 @@ from ragelo import Experiment, get_answer_evaluator
 from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import Criterion, RetrievalEvaluationAnswer
-from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame, ToolCall
+from ragelo.types.evaluables import AgentAnswer, Document, ToolCall
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
 from ragelo.types.results import RetrievalEvaluatorResult
@@ -60,11 +59,10 @@ def evaluate(query: Query, *answers: AgentAnswer, **config) -> list:
     config = {"include_raw_documents": True, **config}
     if len(answers) == 2:
         evaluator = get_answer_evaluator("rubric_pairwise", provider, rich_pairwise_output=False, **config)
-        evaluable = PairwiseGame(qid="q", agent_a_answer=answers[0], agent_b_answer=answers[1])
+        result = evaluator.evaluate(query, answer_a=answers[0], answer_b=answers[1])
     else:
         evaluator = get_answer_evaluator("rubric_pointwise", provider, **config)
-        evaluable = answers[0]
-    result = asyncio.run(evaluator.evaluate_async((query, evaluable)))
+        result = evaluator.evaluate(query, answers[0])
     assert result.exception is None
     return provider.prompts
 

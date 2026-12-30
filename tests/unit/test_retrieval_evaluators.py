@@ -26,7 +26,7 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import ReasonerEvaluatorConfig, RubricCoverageEvaluatorConfig
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.results import RetrievalEvaluatorResult
-from ragelo.utils import call_async_fn, string_to_template
+from ragelo.utils import string_to_template
 
 
 def _schema_flags(schema) -> list[str]:
@@ -140,10 +140,8 @@ class TestRDNAMEvaluator:
         )
         query = experiment["0"]
 
-        result = call_async_fn(evaluator.evaluate_async, (query, query.retrieved_docs["0"]))
-
-        assert result.answer is None
-        assert "gateway said no" in result.exception
+        with pytest.raises(ValueError, match="gateway said no"):
+            evaluator.evaluate(query, query.retrieved_docs["0"])
 
     @pytest.mark.parametrize("use_aspects", [False, True])
     @pytest.mark.parametrize("use_multiple_annotators", [False, True])
@@ -194,10 +192,10 @@ class TestReasonerEvaluator:
         evaluator = ReasonerEvaluator.from_config(config=base_retrieval_eval_config, llm_provider=llm_provider_mock)
         query = experiment["0"]
 
-        result = call_async_fn(evaluator.evaluate_async, (query, query.retrieved_docs["0"]))
+        with pytest.warns(UserWarning, match="evaluations failed"):
+            failures = evaluator.evaluate_all_evaluables(query)
 
-        assert result.exception == recorded
-        assert result.answer is None
+        assert {(failure.exception, failure.answer) for failure in failures} == {(recorded, None)}
 
 
 class TestCustomPromptEvaluator:
@@ -464,7 +462,7 @@ class TestGuidelines:
             llm_provider=llm_provider_mock,
         )
 
-        evaluator.prepare_query(experiment["0"])
+        evaluator.evaluate_all_evaluables(experiment["0"])
 
         generation_input = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         assert generation_input.system_prompt.endswith("<guidelines>\nOnly count cited facts.\n</guidelines>")
@@ -551,7 +549,7 @@ class TestRubricCoverageEvaluator:
             config=RubricCoverageEvaluatorConfig(expert_in="geography", force=True),
             llm_provider=llm_provider_mock,
         )
-        with pytest.raises(RuntimeError, match="no rubric to grade against"):
+        with pytest.raises(RuntimeError, match="get_rubric_generator"):
             evaluator.evaluate(query, query.retrieved_docs["0"])
 
     def test_evaluate_experiment_generates_the_rubric_from_the_pooled_documents(self, llm_provider_mock, experiment):

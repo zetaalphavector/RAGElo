@@ -478,7 +478,7 @@ class TestJevBatching:
 
         async def evaluate_both_at_once() -> None:
             pairs = [(query, document) for query in (one, other) for document in query.retrieved_docs.values()]
-            await asyncio.gather(*(evaluator.evaluate_async(pair) for pair in pairs))
+            await asyncio.gather(*(evaluator.evaluate_async(*pair) for pair in pairs))
 
         call_async_fn(evaluate_both_at_once)
 

@@ -6,7 +6,7 @@ import json
 import logging
 import warnings
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Generic, TypeVar, get_type_hints
 
 from jinja2 import Template
@@ -82,7 +82,47 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             The failed results. `exception` contains the error, or `None` if the judge returned no answer.
             Run the evaluator again to retry them.
         """
-        self.prepare_experiment(experiment)
+        failures, n_evaluated = call_async_fn(self.__evaluate_experiment, experiment, n_threads)
+        return self._warn_about_failures(failures, n_evaluated)
+
+    async def evaluate_experiment_async(
+        self, experiment: Experiment, n_threads: int | None = None
+    ) -> list[EvaluatorResult]:
+        """Evaluates everything without a current evaluation.
+
+        Returns the failed results. Run the evaluator again to retry them.
+        """
+        failures, n_evaluated = await self.__evaluate_experiment(experiment, n_threads)
+        return self._warn_about_failures(failures, n_evaluated)
+
+    def evaluate_all_evaluables(self, query: Query, n_threads: int | None = None) -> list[EvaluatorResult]:
+        """Evaluates the documents, answers or games of one query.
+
+        Returns the failed results. Run the evaluator again to retry them.
+        If the query belongs to an experiment, the next `experiment.save()` writes the evaluations to disk.
+        """
+        failures, n_evaluated = call_async_fn(self.__evaluate_query, query, n_threads)
+        return self._warn_about_failures(failures, n_evaluated)
+
+    async def evaluate_all_evaluables_async(self, query: Query, n_threads: int | None = None) -> list[EvaluatorResult]:
+        """Evaluates the documents, answers or games of one query.
+
+        Returns the failed results. Run the evaluator again to retry them.
+        If the query belongs to an experiment, the next `experiment.save()` writes the evaluations to disk.
+        """
+        failures, n_evaluated = await self.__evaluate_query(query, n_threads)
+        return self._warn_about_failures(failures, n_evaluated)
+
+    def _warn_about_failures(self, failures: list[EvaluatorResult], n_evaluated: int) -> list[EvaluatorResult]:
+        if failures:
+            error = failures[0].exception or "The judge returned no answer"
+            warnings.warn(f"{len(failures)} of {n_evaluated} evaluations failed. First error: {error}", stacklevel=3)
+        return failures
+
+    async def __evaluate_experiment(
+        self, experiment: Experiment, n_threads: int | None
+    ) -> tuple[list[EvaluatorResult], int]:
+        await self._prepare_experiment(experiment)
         pairs = [(query, evaluable) for query in experiment for evaluable in self._prepare_evaluables(query)]
         experiment.save()
 
@@ -91,74 +131,64 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
                 pair, result, exist_ok=True, force=self.config.force, should_print=self.config.show_results
             )
 
-        return self.__evaluate_pairs(pairs, store, n_threads)
+        return await self.__evaluate_pairs(pairs, store, n_threads)
 
-    def evaluate_all_evaluables(self, query: Query, n_threads: int | None = None) -> list[EvaluatorResult]:
-        """Does the same as `evaluate_experiment`, for one query.
-
-        If the query belongs to an experiment, the next `experiment.save()` writes the evaluations to disk.
-        """
-        self.prepare_query(query)
+    async def __evaluate_query(self, query: Query, n_threads: int | None) -> tuple[list[EvaluatorResult], int]:
+        await self._prepare_query(query)
         pairs = [(query, evaluable) for evaluable in self._prepare_evaluables(query)]
 
         def store(pair: tuple[Query, Evaluable], result: EvaluatorResult) -> None:
             if query.add_evaluation(pair[1], result, exist_ok=True, force=self.config.force):
                 query._unsaved_results.append(result)
 
-        return self.__evaluate_pairs(pairs, store, n_threads)
+        return await self.__evaluate_pairs(pairs, store, n_threads)
 
-    def __evaluate_pairs(
+    async def __evaluate_pairs(
         self,
         pairs: Sequence[tuple[Query, Evaluable]],
         store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
         n_threads: int | None,
-    ) -> list[EvaluatorResult]:
+    ) -> tuple[list[EvaluatorResult], int]:
+        """Returns the failures and the number of evaluations."""
         pending_pairs = [pair for pair in pairs if self._find_reusable_result(*pair) is None]
         if not pending_pairs:
             logger.info(f"Nothing to evaluate: {len(pairs)} {self.evaluable_name}s already have an evaluation.")
-            return []
-        failures = call_async_fn(
-            self.__evaluate_pairs_async, pending_pairs, store, n_threads or self.config.n_processes
-        )
-        if failures:
-            error = failures[0].exception or "The judge returned no answer"
-            warnings.warn(
-                f"{len(failures)} of {len(pending_pairs)} evaluations failed. First error: {error}", stacklevel=3
-            )
-        return failures
+            return [], 0
+        failures: list[EvaluatorResult] = []
+        semaphore = asyncio.Semaphore(n_threads or self.config.n_processes)
 
-    async def __evaluate_pairs_async(
-        self,
-        pairs: Sequence[tuple[Query, Evaluable]],
-        store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
-        n_threads: int,
-    ) -> list[EvaluatorResult]:
-        failures = []
+        async def evaluate_and_store(pair: tuple[Query, Evaluable]) -> None:
+            async with semaphore:
+                result = await self._evaluate_pair(*pair)
+            pbar.update()
+            if result.failed:
+                failures.append(result)
+            else:
+                store(pair, result)
+
         with get_pbar(
-            len(pairs),
+            len(pending_pairs),
             self.config.rich_print,
             desc=f"Evaluating {self.evaluable_name}s",
             disable=not self.config.use_progress_bar,
         ) as pbar:
-            async for pair, result in self._run_evaluations(pairs, n_threads):
-                pbar.update()
-                if result.failed:
-                    failures.append(result)
-                else:
-                    store(pair, result)
+            tasks = [asyncio.ensure_future(evaluate_and_store(pair)) for pair in pending_pairs]
+            try:
+                await asyncio.gather(*tasks)
+            finally:
+                for task in tasks:
+                    task.cancel()
         if self.config.show_results:
-            render_failed_evaluations(len(pairs), len(failures), self.config.rich_print)
-        return failures
+            render_failed_evaluations(len(pending_pairs), len(failures), self.config.rich_print)
+        return failures, len(pending_pairs)
 
-    def prepare_experiment(self, experiment: Experiment) -> None:
-        """Produce the artifacts this evaluator grades against, before any evaluation starts."""
+    async def _prepare_experiment(self, experiment: Experiment) -> None:
+        """Creates missing rubrics or other inputs."""
         for query in experiment:
-            self.prepare_query(query)
+            await self._prepare_query(query)
 
-    def prepare_query(self, query: Query) -> None:
-        """Produce a single query's artifacts. Evaluators that grade against data they can generate
-        override this; the rest need nothing.
-        """
+    async def _prepare_query(self, query: Query) -> None:
+        """Creates the missing rubric or other inputs of one query."""
         return
 
     @abstractmethod
@@ -166,12 +196,19 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         """Returns the evaluables, after adding missing ones."""
         raise NotImplementedError
 
-    async def evaluate_async(self, eval_sample: tuple[Query, Evaluable]) -> EvaluatorResult:
+    async def _evaluate_or_raise(self, query: Query, evaluable: Evaluable) -> T_Result:
+        """Returns the result or raises its error."""
+        result = await self._evaluate_pair(query, evaluable)
+        if result.failed:
+            error = result.exception or "The judge returned no answer"
+            raise ValueError(f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {error}")
+        return result
+
+    async def _evaluate_pair(self, query: Query, evaluable: Evaluable) -> T_Result:
         """Returns the stored evaluation or a new one.
 
         A new result contains any error in `exception`. This method does not store it.
         """
-        query, evaluable = eval_sample
         stored = self._find_reusable_result(query, evaluable)
         if stored is not None:
             return stored
@@ -218,44 +255,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel]:
         return prompt.llm_response_schema or self.config.llm_response_schema or self.answer_format
 
-    def run_evaluations(
-        self, tuples_to_eval: Sequence[tuple[Query, Evaluable]], n_threads: int | None = None
-    ) -> list[tuple[tuple[Query, Evaluable], EvaluatorResult]]:
-        n_threads = n_threads or self.config.n_processes
-        return call_async_fn(self._collect_evaluations, tuples_to_eval, n_threads)
-
-    async def _collect_evaluations(
-        self, tuples_to_eval: Sequence[tuple[Query, Evaluable]], n_threads: int
-    ) -> list[tuple[tuple[Query, Evaluable], EvaluatorResult]]:
-        return [pair async for pair in self._run_evaluations(tuples_to_eval, n_threads)]
-
-    async def _run_evaluations(
-        self, tuples_to_eval: Sequence[tuple[Query, Evaluable]], n_threads: int
-    ) -> AsyncIterator[tuple[tuple[Query, Evaluable], EvaluatorResult]]:
-        pending: set[asyncio.Future] = set()
-        tuples_iter = iter(tuples_to_eval)
-        future_to_tuple: dict[asyncio.Future, tuple[Query, Evaluable]] = {}
-        awaitables_ended = False
-        while pending or not awaitables_ended:
-            while len(pending) < n_threads and not awaitables_ended:
-                try:
-                    eval_tuple = next(tuples_iter)
-                except StopIteration:
-                    awaitables_ended = True
-                else:
-                    future = asyncio.ensure_future(self.evaluate_async(eval_tuple))
-                    pending.add(future)
-                    future_to_tuple[future] = eval_tuple
-            if not pending:
-                break
-            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
-            while done:
-                finished = done.pop()
-                evaluation = await finished
-                eval_tuple = future_to_tuple.pop(finished)
-                yield eval_tuple, evaluation
-
-    def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> EvaluatorResult | None:
+    def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> T_Result | None:
         """Returns the stored evaluation if it is current.
 
         An evaluation without a fingerprint comes from an older version and counts as current.

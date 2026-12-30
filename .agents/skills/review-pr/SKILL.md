@@ -170,7 +170,7 @@ Before evaluating ANY code change, actively search the codebase for how similar 
 
 **Evaluator pattern:**
 - [ ] Inherits from `BaseRetrievalEvaluator` or `BaseAnswerEvaluator`
-- [ ] Implements `evaluate_async()` as the core abstract method
+- [ ] Inherits `evaluate_async()` and does not override it
 - [ ] Uses `self.llm_provider` for LLM calls — does not instantiate its own provider
 - [ ] Returns proper result type (`RetrievalEvaluatorResult`, `AnswerEvaluatorResult`, `PairwiseGameEvaluatorResult`)
 - [ ] Uses Jinja2 `Template` for prompt formatting (not f-strings or `.format()`)
@@ -225,7 +225,7 @@ Before evaluating ANY code change, actively search the codebase for how similar 
 - All prompts must use Jinja2 `Template` objects → NO exceptions.
 
 🚫 **Synchronous-only evaluator implementations**
-- All evaluators must implement `evaluate_async()` → NO synchronous-only variants.
+- All public methods that call an LLM or a retriever have a sync and an `_async` form → NO synchronous-only variants.
 
 ### When flagging pattern violations
 
@@ -301,9 +301,9 @@ mypy ragelo/
 
 ### Async Conventions
 
-- [ ] Core evaluation logic is in `evaluate_async()` methods
+- [ ] The code is in the `_async` form of a method, and the sync form only calls it
 - [ ] `call_async_fn()` utility used for sync→async bridge (from `ragelo.utils`)
-- [ ] `asyncio.wait()` used for bounded concurrent execution in `evaluate_experiment()`
+- [ ] `asyncio.Semaphore` used for bounded concurrent execution
 - [ ] No mixing of sync and async patterns within the same flow
 
 ---
