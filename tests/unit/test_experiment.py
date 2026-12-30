@@ -178,6 +178,12 @@ class TestExperiment:
         assert save_spy.call_count == 1
         assert len(empty_experiment[qid].retrieved_docs) == 5
 
+    def test_queries_from_a_csv_are_there_after_a_reload(self, tmp_path):
+        config = {"experiment_name": "e", "save_path": str(tmp_path / "e.json")}
+        Experiment(**config).add_queries_from_csv("tests/data/queries.csv")
+
+        assert set(Experiment(**config).keys()) == {"0", "1"}
+
     def test_add_agent_answers_from_csv_saves_once(self, empty_experiment, mocker, tmp_path):
         qid = empty_experiment.add_query("Test query", query_id="test1")
         answers_csv = tmp_path / "answers.csv"
@@ -807,13 +813,63 @@ class TestExperiment:
 
         shutil.rmtree(output_dir)  # Cleanup
 
-    def test_add_documents_from_csv_reads_the_default_id_columns(self, empty_experiment):
-        """Called directly the id columns default to `qid` and `did`; the constructor infers them instead."""
-        empty_experiment.add_queries_from_csv("tests/data/queries.csv")
-        empty_experiment.add_documents_from_csv("tests/data/documents.csv")
+    @pytest.mark.parametrize("header", ["qid,did,document", "query_id,document_id,document"])
+    def test_add_documents_from_csv_finds_the_id_columns(self, empty_experiment, tmp_path, header):
+        empty_experiment.add_query("A?", "0")
+        path = tmp_path / "documents.csv"
+        path.write_text(f"{header}\n0,d,Text\n")
 
-        assert len(empty_experiment["0"].retrieved_docs) == 2
-        assert len(empty_experiment["1"].retrieved_docs) == 2
+        empty_experiment.add_documents_from_csv(str(path))
+
+        assert empty_experiment["0"].retrieved_docs["d"].text == "Text"
+
+    @pytest.mark.parametrize(
+        ("text", "options", "expected"),
+        [
+            ("qid,query\n0 , A?\n", {}, {"0": "A?"}),
+            ("\ufeffqid,query\n0,A?\n", {}, {"0": "A?"}),
+            ("query\nA?\nB?\n", {}, {"query_0": "A?", "query_1": "B?"}),
+            ("my_id,qid,query\n7,0,A?\n", {"query_id_column": "my_id"}, {"7": "A?"}),
+        ],
+        ids=["qid", "file from Excel", "without ids", "own id column"],
+    )
+    def test_add_queries_from_csv_reads_the_ids(self, empty_experiment, tmp_path, text, options, expected):
+        path = tmp_path / "queries.csv"
+        path.write_text(text, encoding="utf-8")
+
+        empty_experiment.add_queries_from_csv(str(path), **options)
+
+        assert {query.qid: query.query for query in empty_experiment} == expected
+
+    @pytest.mark.parametrize(
+        ("method", "header", "options", "missing"),
+        [
+            ("add_queries_from_csv", "qid,question", {}, "query"),
+            ("add_queries_from_csv", "qid,query", {"query_id_column": "my_id"}, "my_id"),
+            ("add_documents_from_csv", "qid,document", {}, "did"),
+            ("add_agent_answers_from_csv", "qid,answer", {}, "agent"),
+        ],
+    )
+    def test_a_missing_column_is_named_in_the_error(
+        self, empty_experiment, tmp_path, method, header, options, missing
+    ):
+        path = tmp_path / "file.csv"
+        path.write_text(f"{header}\n0,A\n")
+
+        with pytest.raises(ValueError, match=rf"\b{missing}\b.*{header.replace(',', ', ')}"):
+            getattr(empty_experiment, method)(str(path), **options)
+
+    def test_answers_without_query_ids_are_matched_by_the_query(self, empty_experiment, tmp_path):
+        for agent in ("agent_a", "agent_b"):
+            (tmp_path / f"{agent}.csv").write_text('query,answer\nA?,"One\n\nTwo"\n')
+
+        empty_experiment.add_answers_from_multiple_csv([str(path) for path in sorted(tmp_path.glob("agent_*.csv"))])
+
+        [query] = empty_experiment
+        assert {agent: answer.text for agent, answer in query.answers.items()} == {
+            "agent_a": "One\n\nTwo",
+            "agent_b": "One\n\nTwo",
+        }
 
     @pytest.mark.requires_openai
     def test_readme_example(self):

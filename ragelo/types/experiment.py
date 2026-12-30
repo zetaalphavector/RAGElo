@@ -7,7 +7,6 @@ For most use cases, this class should be the main entry point to interact with R
 from __future__ import annotations
 
 import asyncio
-import csv
 import json
 import logging
 import os
@@ -41,12 +40,15 @@ from ragelo.types.results import (
     RetrievalComparisonResult,
     RetrievalEvaluatorResult,
 )
-from ragelo.utils import call_async_fn, get_pbar
+from ragelo.utils import call_async_fn, get_pbar, read_csv
 
 if TYPE_CHECKING:
     from ir_measures import Qrel
 
 logger = logging.getLogger(__name__)
+
+QUERY_ID_COLUMNS = ("query_id", "qid", "question_id", "q_id", "queryid", "questionid")
+DOCUMENT_ID_COLUMNS = ("document_id", "did", "d_id", "documentid", "passage_id", "pid", "p_id", "passageid")
 
 
 class Experiment:
@@ -880,37 +882,31 @@ class Experiment:
         query_text_column: str = "query",
         exist_ok: bool = False,
     ):
-        if not os.path.isfile(file_path):
-            raise FileNotFoundError(f"CSV file with queries {file_path} not found")
         read_queries = set()
-        try:
-            query_id_column = self.__infer_query_id_column(file_path)
-        except ValueError:
-            query_id_column = None
-
-        with open(file_path, "r", encoding="utf-8") as f:
-            for idx, row in enumerate(csv.DictReader(f)):
-                if query_id_column is None:
-                    query_id_column = f"query_{idx}"
-                else:
-                    qid = row.get(query_id_column, f"query_{idx}")
-                if qid in read_queries or qid in self.queries:
-                    if not exist_ok:
-                        logger.warning(f"Query with ID {qid} already read. Skipping")
-                    continue
-                query_text = row[query_text_column].strip()
-                metadata = {k: v for k, v in row.items() if k not in [query_id_column, query_text_column]}
-                self.queries[qid] = Query(qid=qid, query=query_text, metadata=metadata)
-                read_queries.add(qid)
+        rows = read_csv(
+            file_path,
+            optional=() if query_id_column else ("qid",),
+            qid=query_id_column or QUERY_ID_COLUMNS,
+            query=query_text_column,
+        )
+        for idx, (row, metadata) in enumerate(rows):
+            qid = row["qid"] or f"query_{idx}"
+            if qid in read_queries or qid in self.queries:
+                if not exist_ok:
+                    logger.warning(f"Query with ID {qid} already read. Skipping")
+                continue
+            self.queries[qid] = Query(qid=qid, query=row["query"], metadata=metadata)
+            read_queries.add(qid)
         if len(read_queries) > 0:
             logger.info(f"Loaded {len(read_queries)} queries from {file_path}")
+            self.save()
 
     def add_documents_from_csv(
         self,
         file_path: str,
-        document_id_col: str | None = "did",
+        document_id_col: str | None = None,
         document_text_col: str = "document",
-        query_id_col: str | None = "qid",
+        query_id_col: str | None = None,
         agent_col: str | None = None,
         exist_ok: bool = False,
     ):
@@ -919,45 +915,40 @@ class Experiment:
         query_id, document_id, document_text, [agent], [metadata columns]
         Args:
             file_path (str): Path to the CSV file with the retrieved documents.
-            document_id_col (str): Name of the column with the document id. Defaults to 'did'.
+            document_id_col (str): Name of the column with the document id.
+                Defaults to a common name, such as 'did' or 'document_id'.
             query_id_col (str): Name of the column with the query id to which the document was retrieved.
-                Defaults to 'qid'.
-            document_text_col (str): Name of the column with the document text. Defaults to 'document_text'.
-            agent_col (str): Name of the column with the agent name. If None, will not add the agent name.
-                Defaults to None.
+                Defaults to a common name, such as 'qid' or 'query_id'.
+            document_text_col (str): Name of the column with the document text. Defaults to 'document'.
+            agent_col (str): Name of the column with the agent name. If the file does not have this column,
+                the documents are added without an agent. Defaults to None.
             exist_ok (bool): If True, will not raise an error if the document already exists.
                 Defaults to False.
         """
         documents_read = 0
-        if not os.path.isfile(file_path):
-            raise FileNotFoundError(f"CSV file {file_path} not found")
-        query_id_col = self.__infer_query_id_column(file_path, query_id_col)
-        document_id_col = self.__infer_document_id_column(file_path, document_id_col)
         warned_queries = set()
-
-        with open(file_path, "r", encoding="utf-8") as f:
-            for line in csv.DictReader(f):
-                qid = line[query_id_col].strip()
-                did = line[document_id_col].strip()
-                text = line[document_text_col].strip()
-                agent = line.get(agent_col)
-                metadata = {
-                    k: v
-                    for k, v in line.items()
-                    if k not in [query_id_col, document_id_col, document_text_col, agent_col]
-                }
-                if qid not in self.queries:
-                    if qid not in warned_queries:
-                        warned_queries.add(qid)
-                        logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
-                    continue
-                if (doc_obj := self.queries[qid].retrieved_docs.get(did)) is None:
-                    doc_obj = Document(qid=qid, did=did, text=text)
-                    doc_obj.add_metadata(metadata)
-                    documents_read += 1
-                if agent is not None:
-                    doc_obj.add_retrieved_by(agent, exist_ok=exist_ok)
-                self.add_retrieved_doc(doc_obj, exist_ok=exist_ok, should_save=False)
+        rows = read_csv(
+            file_path,
+            optional=("agent",),
+            qid=query_id_col or QUERY_ID_COLUMNS,
+            did=document_id_col or DOCUMENT_ID_COLUMNS,
+            text=document_text_col,
+            agent=agent_col or (),
+        )
+        for row, metadata in rows:
+            qid, did, agent = row["qid"], row["did"], row["agent"]
+            if qid not in self.queries:
+                if qid not in warned_queries:
+                    warned_queries.add(qid)
+                    logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
+                continue
+            if (doc_obj := self.queries[qid].retrieved_docs.get(did)) is None:
+                doc_obj = Document(qid=qid, did=did, text=row["text"])
+                doc_obj.add_metadata(metadata)
+                documents_read += 1
+            if agent is not None:
+                doc_obj.add_retrieved_by(agent, exist_ok=exist_ok)
+            self.add_retrieved_doc(doc_obj, exist_ok=exist_ok, should_save=False)
         if documents_read > 0:
             logger.info(f"Loaded {documents_read} new documents from {file_path}")
             self.save()
@@ -1035,33 +1026,27 @@ class Experiment:
             agent_col (str): Name of the column with the agent name. Defaults to 'agent'.
             answer_col (str): Name of the column with the answer text. Defaults to 'answer'.
             query_id_col (str): Name of the column with the query id.
-                If None, will try to infer the query id column. Defaults to None.
+                Defaults to a common name, such as 'qid' or 'query_id'.
             exist_ok (bool): If True, will not raise an error if the answer already exists.
                 Defaults to False.
         """
-        if not os.path.isfile(file_path):
-            raise FileNotFoundError(f"Answers file {file_path} not found")
         answers_read = 0
         warned_queries = set()
-        query_id_col = self.__infer_query_id_column(file_path, query_id_col)
-        with open(file_path, "r", encoding="utf-8") as f:
-            for line in csv.DictReader(f):
-                qid = line[query_id_col].strip()
-                agent = line[agent_col].strip()
-                answer = line[answer_col].strip()
-                metadata = {k: v for k, v in line.items() if k not in [query_id_col, agent_col, answer_col]}
-                if qid not in self.queries:
-                    if qid not in warned_queries:
-                        warned_queries.add(qid)
-                        logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
-                    continue
-                if agent not in self.queries[qid].answers:
-                    answer_obj = AgentAnswer(qid=qid, agent=agent, text=answer)
-                    answer_obj.add_metadata(metadata)
-                    self.add_agent_answer(answer_obj, exist_ok=exist_ok, should_save=False)
-                    answers_read += 1
-                elif not exist_ok:
-                    logger.info(f"Answer from agent {agent} already exists in query {qid}. Skipping")
+        rows = read_csv(file_path, qid=query_id_col or QUERY_ID_COLUMNS, agent=agent_col, answer=answer_col)
+        for row, metadata in rows:
+            qid, agent = row["qid"], row["agent"]
+            if qid not in self.queries:
+                if qid not in warned_queries:
+                    warned_queries.add(qid)
+                    logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
+                continue
+            if agent not in self.queries[qid].answers:
+                answer_obj = AgentAnswer(qid=qid, agent=agent, text=row["answer"])
+                answer_obj.add_metadata(metadata)
+                self.add_agent_answer(answer_obj, exist_ok=exist_ok, should_save=False)
+                answers_read += 1
+            elif not exist_ok:
+                logger.info(f"Answer from agent {agent} already exists in query {qid}. Skipping")
         if answers_read > 0:
             logger.info(f"Loaded {answers_read} answers from {file_path}")
             self.save()
@@ -1078,25 +1063,24 @@ class Experiment:
         Args:
             answers_files (list[str]): List of paths to the CSV files with the answers.
             query_id_col (str): The column name with the query ID.
-                If None, will try to infer the query ID column. Defaults to None.
+                Defaults to a common name, such as 'qid' or 'query_id'. Without such a column, the query text is the ID.
             query_text_col (str): The column name with the query text. Defaults to 'query'.
             answer_text_col (str): The column name with the answer text. Defaults to 'answer'.
         """
         added_rows = 0
-        for f in answers_files:
-            if query_id_col is None:
-                query_id_col = self.__infer_query_id_column(f)
-            if query_id_col is None:
-                query_id_col = query_text_col
-            p = Path(f)
-            agent_name = p.stem
-            for line in csv.DictReader(p.read_text().splitlines()):
-                qid = line[query_id_col].strip()
-                query = line[query_text_col].strip()
-                answer = line[answer_text_col].strip()
+        for file_path in answers_files:
+            rows = read_csv(
+                file_path,
+                optional=() if query_id_col else ("qid",),
+                qid=query_id_col or QUERY_ID_COLUMNS,
+                query=query_text_col,
+                answer=answer_text_col,
+            )
+            for row, _ in rows:
+                qid = row["qid"] or row["query"]
                 if qid not in self.queries:
-                    self.add_query(query, qid, should_save=False)
-                self.add_agent_answer(answer, agent_name, qid, should_save=False)
+                    self.add_query(row["query"], qid, should_save=False)
+                self.add_agent_answer(row["answer"], Path(file_path).stem, qid, should_save=False)
                 added_rows += 1
         if added_rows > 0:
             self.save()
@@ -1238,52 +1222,6 @@ class Experiment:
 
     def keys(self):
         return self.queries.keys()
-
-    @staticmethod
-    def __infer_query_id_column(file_path: str, query_id_col: str | None = None) -> str:
-        """Infer the column name with the query id from a CSV file."""
-        if query_id_col is not None:
-            return query_id_col
-        possible_qid_columns = [
-            "query_id",
-            "qid",
-            "question_id",
-            "q_id",
-            "queryid",
-            "questionid",
-        ]
-        with open(file_path) as f:
-            reader = csv.DictReader(f)
-            columns = reader.fieldnames
-            if columns is not None:
-                for col in possible_qid_columns:
-                    if col in columns:
-                        return col
-        raise ValueError(f"Could not identify Query ID column for CSV file {file_path}")
-
-    @staticmethod
-    def __infer_document_id_column(file_path: str, doc_id_col: str | None = None) -> str:
-        """Infer the column name with the doc id from a CSV file."""
-        if doc_id_col is not None:
-            return doc_id_col
-        possible_did_columns = [
-            "document_id",
-            "did",
-            "d_id",
-            "documentid",
-            "passage_id",
-            "pid",
-            "p_id",
-            "passageid",
-        ]
-        with open(file_path) as f:
-            reader = csv.DictReader(f)
-            columns = reader.fieldnames
-            if columns is not None:
-                for col in possible_did_columns:
-                    if col in columns:
-                        return col
-        raise ValueError(f"Could not identify Document ID column for CSV file {file_path}")
 
     @classmethod
     def load(cls, experiment_name: str, path: str):

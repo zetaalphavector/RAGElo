@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import csv
 import re
 import threading
 import warnings
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from textwrap import dedent
 from typing import Any
 
@@ -27,6 +28,36 @@ def call_async_fn(fn: Callable[..., Coroutine[Any, Any, Any]], *args: Any, **kwa
             "running asynchronously, which would wait on itself forever. Await the async method instead."
         )
     return asyncio.run_coroutine_threadsafe(fn(*args, **kwargs), _LOOP).result()
+
+
+def read_csv(
+    file_path: str, optional: Collection[str] = (), **columns: str | Sequence[str]
+) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """Reads the values and the metadata of each row.
+
+    Args:
+        file_path: The CSV file.
+        optional: The keys of `columns` that the file can leave out. Their value is None.
+        columns: The column of each value. If you pass several names, the first one in the file is used.
+            Every other column is metadata.
+
+    Raises:
+        ValueError: If a column is missing.
+    """
+    with open(file_path, encoding="utf-8-sig") as f:
+        reader = csv.DictReader(f)
+        header = reader.fieldnames or []
+        found = {}
+        for key, names in columns.items():
+            names = [names] if isinstance(names, str) else names
+            found[key] = next((name for name in names if name in header), None)
+            if found[key] is None and key not in optional:
+                raise ValueError(
+                    f"{file_path} needs a column named {' or '.join(names)}. It has: {', '.join(header) or 'no columns'}."
+                )
+        for row in reader:
+            values = {key: None if name is None else (row[name] or "").strip() for key, name in found.items()}
+            yield values, {name: value for name, value in row.items() if name not in found.values()}
 
 
 def warn_ignored_arguments(
