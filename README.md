@@ -10,7 +10,7 @@
 
 **RAGElo**[^1] is a streamlined toolkit for evaluating Retrieval Augmented Generation (RAG)-powered Large Language Models (LLMs) question answering agents using the Elo rating system.
 
-While it has become easier to prototype and incorporate generative LLMs in production, evaluation is still the most challenging part of the solution. Comparing different outputs from multiple prompt and pipeline variations to a "gold standard" is not easy. Still, we can ask a powerful LLM to compare pairs of answers for a set of questions.
+While it has become easier to prototype and incorporate generative LLMs in production, evaluation is still the most challenging part of the solution. Comparing different outputs from multiple prompt and pipeline variations to a "gold standard" is not easy. Still, we can ask a powerful LLM to choose between pairs of answers and a set of questions.
 
 This led us to develop a simple tool for tournament-style Elo ranking of LLM outputs. By comparing answers from different RAG pipelines and prompts over multiple questions, RAGElo computes a ranking of the different settings, providing a good overview of what works (and what doesn't).
 
@@ -33,7 +33,7 @@ Environment variables and providers:
   evaluator = get_retrieval_evaluator("jev", llm_provider="typesafe")
   ```
   Two retrieval evaluators store a fractional score instead. `jev_rdnam` keeps Jev's expected grade, like RDNAM's annotator average. `jev` asks one yes/no question, whether the document would be used in a report on the topic of the user question, and stores the probability of a yes scaled to the top relevance grade. Pass `boolean_question=False` to score over the relevance grades and keep the most likely one. Both Jev providers ask up to `batch_size` (default 10) documents, answers or games of one query in a single request, which needs `n_processes` of at least that size to take effect and costs about 40% fewer tokens; `batch_size=1` turns it off.
-- A stored evaluation is reused while the prompts, the model and the rubric stay the same. Use `force=True` to evaluate again anyway. Evaluations from versions before 0.8.0 do not record these inputs. They are always reused.
+- Stored judgments are reused while the prompts, the model and the rubric stay the same, unless `force=True`. The `reasoner` grades were reworded to grade what a document contributes to an answer, so judgments cached by an earlier version were made under the old wording.
 - The **Instructor provider** enables multi-provider support (Anthropic, Mistral, Cohere, and more) via the [`instructor`](https://github.com/jxnl/instructor) library. Install the extra and the relevant SDK:
   ```bash
   pip install 'ragelo[instructor]' anthropic   # for Anthropic/Claude
@@ -118,7 +118,7 @@ pairwise = get_answer_evaluator(
 pairwise.evaluate_experiment(experiment)
 ```
 
-The rubric lives on the query (`query.rubric`), so it is saved with the experiment, can be reviewed or edited between runs, and is shared by every evaluator that grades against it, including the `rubric_coverage` retrieval evaluator. By default, criteria are binary. Use `graduated_scoring=True` (and optionally `max_score`, default 2) to score each criterion on a scale instead. If you edit the rubric of a query, the next run evaluates only that query again.
+The rubric lives on the query (`query.rubric`), so it is saved with the experiment, can be reviewed or edited between runs, and is shared by every evaluator that grades against it, including the `rubric_coverage` retrieval evaluator. By default, criteria are binary. Use `graduated_scoring=True` (and optionally `max_score`, default 2) to score each criterion on a scale instead. Each judgment records which rubric it was made against, so editing one query's rubric re-evaluates that query and leaves the rest cached.
 
 The generator asks for supporting evidence per criterion by default, which the answer evaluators use for evidence recall; `with_evidence=False` drops it, and the `rubric_coverage` retrieval evaluator generates without it since documents are what it grades.
 
