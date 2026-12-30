@@ -29,17 +29,17 @@ def add_context(
         answers: The answers, keyed by the label of the agent in the prompt.
         max_chars: The limit in characters for each kind of context.
     """
-    sections = _document_sections("Document", documents, max_chars)
+    sections = _build_document_sections("Document", documents, max_chars)
     show_tool_calls = any(answer.tool_calls is not None for answer in answers.values())
     show_files = any(answer.files is not None for answer in answers.values())
     for label, answer in answers.items():
         if show_tool_calls:
-            sections += _tool_call_sections(label, answer.tool_calls or [], max_chars) or [
-                _empty_section(f"{label}, Tool Calls", answer.tool_calls, "The agent made no tool calls.")
+            sections += _build_tool_call_sections(label, answer.tool_calls or [], max_chars) or [
+                _build_empty_section(f"{label}, Tool Calls", answer.tool_calls, "The agent made no tool calls.")
             ]
         if show_files:
-            sections += _document_sections(f"{label}, Written File", answer.files or [], max_chars) or [
-                _empty_section(f"{label}, Written Files", answer.files, "The agent wrote no files.")
+            sections += _build_document_sections(f"{label}, Written File", answer.files or [], max_chars) or [
+                _build_empty_section(f"{label}, Written Files", answer.files, "The agent wrote no files.")
             ]
     if not sections:
         return prompt
@@ -51,7 +51,7 @@ def add_context(
     )
 
 
-def _document_sections(heading: str, documents: list[Document], max_chars: int) -> list[str]:
+def _build_document_sections(heading: str, documents: list[Document], max_chars: int) -> list[str]:
     quotes = _quote_within([text for document in documents for text in (document.did, document.text)], max_chars)
     return [
         f"[{heading} {number}] {name}\n{text}"
@@ -59,7 +59,7 @@ def _document_sections(heading: str, documents: list[Document], max_chars: int) 
     ]
 
 
-def _tool_call_sections(label: str, tool_calls: list[ToolCall], max_chars: int) -> list[str]:
+def _build_tool_call_sections(label: str, tool_calls: list[ToolCall], max_chars: int) -> list[str]:
     texts = []
     for call in tool_calls:
         call_input = (
@@ -76,7 +76,7 @@ def _tool_call_sections(label: str, tool_calls: list[ToolCall], max_chars: int) 
     ]
 
 
-def _empty_section(heading: str, recorded: list | None, empty: str) -> str:
+def _build_empty_section(heading: str, recorded: list | None, empty: str) -> str:
     return f"[{heading}]\n{'Not recorded' if recorded is None else empty}"
 
 

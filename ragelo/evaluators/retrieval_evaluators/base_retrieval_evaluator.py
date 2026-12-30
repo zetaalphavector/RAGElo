@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
+from typing import Any, ClassVar, TypeVar, get_type_hints
 
 from pydantic import BaseModel, Field, create_model
 
@@ -23,9 +23,6 @@ from ragelo.utils import call_async_fn, describe_exception, warn_ignored_argumen
 logger = logging.getLogger(__name__)
 
 T_Config = TypeVar("T_Config", bound=BaseRetrievalEvaluatorConfig)
-
-if TYPE_CHECKING:
-    from ragelo.types.experiment import Experiment
 
 
 class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
@@ -92,11 +89,8 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         document = Document.build(document, query.qid, metadata=doc_metadata)
         result = call_async_fn(self.evaluate_async, (query, document))
 
-        if result.exception or result.answer is None:
-            raise ValueError(
-                f"Failed to evaluate qid: {query.qid} did: {document.did}",
-                f"Exception: {result.exception}",
-            )
+        if result.failed:
+            raise ValueError(f"Failed to evaluate qid: {query.qid} did: {document.did}. Exception: {result.exception}")
         return result
 
     async def evaluate_async(self, eval_sample: tuple[Query, Evaluable]) -> RetrievalEvaluatorResult:
@@ -111,7 +105,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             raise TypeError(f"can't evaluate a {type_name} in a Retrieval Evaluator")
 
         exc = None
-        cached = self._reusable_result(query, document)
+        cached = self._find_reusable_result(query, document)
         if isinstance(cached, RetrievalEvaluatorResult):
             return cached
 
@@ -140,28 +134,8 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             usage=usage,
         )
 
-    def _get_all_evaluables(self, query: Query) -> list[Evaluable]:
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
         return list(query.retrieved_docs.values())
-
-    def _get_tuples_to_evaluate(self, experiment: Experiment) -> Sequence[tuple[Query, Evaluable]]:
-        """
-        Creates the list of pairs (query, evaluable) to evaluate
-        """
-        tuples_to_eval = []
-        all_tuples = 0
-        missing_evaluations = 0
-        for q in experiment:
-            for d in q.retrieved_docs.values():
-                if self._reusable_result(q, d) is None:
-                    missing_evaluations += 1
-                tuples_to_eval.append((q, d))
-                all_tuples += 1
-        if missing_evaluations == 0 and not self.config.force:
-            logger.info(
-                f"All {all_tuples} documents are already evaluated.\n"
-                "If you want to re-evaluate them, use the --force flag"
-            )
-        return tuples_to_eval
 
     def _resolve_response_schema(self, prompt: LLMInputPrompt) -> type[BaseModel]:
         """The schema the LLM is asked to produce, most specific source first.

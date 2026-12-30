@@ -60,7 +60,7 @@ class Query(BaseModel):
 
         An answer that does not record its rubric counts as current.
         """
-        if evaluation.exception or evaluation.answer is None:
+        if evaluation.failed:
             return False
         if not isinstance(evaluation.answer, RubricJudgment) or evaluation.answer.rubric_fingerprint is None:
             return True
@@ -228,10 +228,9 @@ class Query(BaseModel):
         # Enforce single, consistent type per evaluator name on this evaluable
         evaluator_name = evaluation.evaluator_name
         stored = evaluable.evaluations.get(evaluator_name)
-        failed = evaluation.exception or evaluation.answer is None
         fingerprint = stored and getattr(stored.answer, "rubric_fingerprint", None)
         overwrites = force and (fingerprint is None or self.is_current(evaluation))
-        if stored is not None and (failed or (self.is_current(stored) and not overwrites)):
+        if stored is not None and (evaluation.failed or (self.is_current(stored) and not overwrites)):
             if not exist_ok:
                 evaluable_id = getattr(evaluable, "did", getattr(evaluable, "agent", type(evaluable).__name__))
                 logger.warning(

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import warnings
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from typing import TYPE_CHECKING, Generic, TypeVar
 
 from jinja2 import Template
@@ -19,6 +21,8 @@ from ragelo.utils import call_async_fn, get_pbar, string_to_template, with_guide
 
 if TYPE_CHECKING:
     from ragelo.types.experiment import Experiment
+
+logger = logging.getLogger(__name__)
 
 T_Config = TypeVar("T_Config", bound=BaseEvaluatorConfig)
 T_Result = TypeVar("T_Result", bound=EvaluatorResult)
@@ -60,53 +64,85 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             update={"system_prompt": with_guidelines(prompt.system_prompt, self.config.guidelines)}
         )
 
-    def evaluate_experiment(self, experiment: Experiment, n_threads: int | None = None):
-        """
-        Trigger the evaluator for all the supported evaluables in the experiment.
-        The evaluation is done in asynchronously with the number of threads defined in config.n_processes parameter.
-        This can be overwritten by the n_threads parameter.
+    def evaluate_experiment(self, experiment: Experiment, n_threads: int | None = None) -> list[EvaluatorResult]:
+        """Judges every evaluable without a current verdict.
+
+        The verdicts are stored in the experiment and a failed call does not stop the others. A warning
+        at the end tells the user how many evaluations failed.
 
         Args:
-            experiment(Experiment): The experiment to evaluate.
-            n_threads(int): The number of threads to use for the evaluation.
-                If None, the number of threads defined in the config will be used.
+            experiment: The experiment to judge.
+            n_threads: The number of parallel LLM calls. Defaults to `config.n_processes`.
+
+        Returns:
+            The failed results. `exception` contains the error, or `None` if the judge returned no answer.
+            Run the evaluator again to retry them.
         """
-        n_threads = n_threads or self.config.n_processes
         self.prepare_experiment(experiment)
-        call_async_fn(self._evaluate_experiment_async, experiment, n_threads)
+        pairs = [(query, evaluable) for query in experiment for evaluable in self._prepare_evaluables(query)]
+        experiment.save()
 
-    def evaluate_all_evaluables(self, query: Query, n_threads: int | None = None):
-        """Evaluate all evaluables for a single query, useful for incremental workflows.
+        def store(pair: tuple[Query, Evaluable], result: EvaluatorResult) -> None:
+            experiment.add_evaluation(
+                pair, result, exist_ok=True, force=self.config.force, should_print=self.config.show_results
+            )
 
-        If the query belongs to an experiment, the next `experiment.save()` writes the evaluations to disk.
-        Args:
-            query: The query whose evaluables should be evaluated.
-            n_threads: Maximum concurrent LLM calls. Defaults to ``config.n_processes``.
+        return self.__judge(pairs, store, n_threads)
+
+    def evaluate_all_evaluables(self, query: Query, n_threads: int | None = None) -> list[EvaluatorResult]:
+        """Does the same as `evaluate_experiment`, for one query.
+
+        If the query belongs to an experiment, the next `experiment.save()` writes the verdicts to disk.
         """
-        n_threads = n_threads or self.config.n_processes
         self.prepare_query(query)
-        call_async_fn(self._evaluate_all_evaluables_async, query, n_threads)
+        pairs = [(query, evaluable) for evaluable in self._prepare_evaluables(query)]
 
-    async def _evaluate_all_evaluables_async(self, query: Query, n_threads: int):
-        tuples_to_eval = [(query, e) for e in self._get_all_evaluables(query)]
-        pbar = get_pbar(
-            len(tuples_to_eval),
+        def store(pair: tuple[Query, Evaluable], result: EvaluatorResult) -> None:
+            if query.add_evaluation(pair[1], result, exist_ok=True, force=self.config.force):
+                query._unsaved_results.append(result)
+
+        return self.__judge(pairs, store, n_threads)
+
+    def __judge(
+        self,
+        pairs: Sequence[tuple[Query, Evaluable]],
+        store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
+        n_threads: int | None,
+    ) -> list[EvaluatorResult]:
+        unjudged_pairs = [pair for pair in pairs if self._find_reusable_result(*pair) is None]
+        if not unjudged_pairs:
+            logger.info(f"Nothing to judge: {len(pairs)} {self.evaluable_name}s already have a verdict.")
+            return []
+        failures = call_async_fn(self.__judge_async, unjudged_pairs, store, n_threads or self.config.n_processes)
+        if failures:
+            error = failures[0].exception or "The judge returned no answer"
+            warnings.warn(
+                f"{len(failures)} of {len(unjudged_pairs)} evaluations failed. First error: {error}", stacklevel=3
+            )
+        return failures
+
+    async def __judge_async(
+        self,
+        pairs: Sequence[tuple[Query, Evaluable]],
+        store: Callable[[tuple[Query, Evaluable], EvaluatorResult], None],
+        n_threads: int,
+    ) -> list[EvaluatorResult]:
+        failures = []
+        with get_pbar(
+            len(pairs),
             self.config.rich_print,
-            desc=f"Evaluating {self.evaluable_name}s for query {query.qid}",
-        )
-        failed = 0
-        evaluations = 0
-        async for eval_tuple, evaluation in self._run_evaluations(tuples_to_eval, n_threads):
-            evaluations += 1
-            pbar.update()
-            if evaluation.exception:
-                failed += 1
-                continue
-            if query.add_evaluation(eval_tuple[1], evaluation, force=self.config.force, exist_ok=True):
-                query._unsaved_results.append(evaluation)
-        pbar.close()
+            desc=f"Evaluating {self.evaluable_name}s",
+            disable=not self.config.use_progress_bar,
+        ) as pbar:
+            async for pair, result in self._run_evaluations(pairs, n_threads):
+                pbar.update()
+                if result.failed:
+                    failures.append(result)
+                else:
+                    store(pair, result)
         if self.config.show_results:
-            render_failed_evaluations(evaluations, failed, self.config.rich_print)
+            render_failed_evaluations(len(pairs), len(failures), self.config.rich_print)
+        return failures
 
     def prepare_experiment(self, experiment: Experiment) -> None:
         """Produce the artifacts this evaluator grades against, before any judging starts."""
@@ -120,8 +156,8 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         return
 
     @abstractmethod
-    def _get_all_evaluables(self, query: Query) -> list[Evaluable]:
-        """Returns all evaluables for a given query"""
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
+        """Returns the evaluables, after adding missing ones."""
         raise NotImplementedError
 
     @abstractmethod
@@ -166,41 +202,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
                 eval_tuple = future_to_tuple.pop(finished)
                 yield eval_tuple, evaluation
 
-    async def _evaluate_experiment_async(self, experiment: Experiment, n_threads: int = 1):
-        tuples_to_eval = self._get_tuples_to_evaluate(experiment)
-        if len(tuples_to_eval) == 0:
-            return
-        pbar = get_pbar(
-            len(tuples_to_eval),
-            self.config.rich_print,
-            desc=f"Evaluating {self.evaluable_name}s",
-            disable=not getattr(self.config, "use_progress_bar", True),
-        )
-        failed = 0
-        evaluations = 0
-        async for eval_tuple, evaluation in self._run_evaluations(tuples_to_eval, n_threads):
-            evaluations += 1
-            pbar.update()
-            pbar.refresh()
-            if evaluation.exception:
-                failed += 1
-                continue
-            experiment.add_evaluation(
-                eval_tuple,
-                evaluation,
-                exist_ok=True,
-                force=self.config.force,
-                should_print=self.config.show_results,
-            )
-        pbar.close()
-        if self.config.show_results:
-            render_failed_evaluations(evaluations, failed, self.config.rich_print)
-
-    @abstractmethod
-    def _get_tuples_to_evaluate(self, experiment: Experiment) -> Sequence[tuple[Query, Evaluable]]:
-        raise NotImplementedError
-
-    def _reusable_result(self, query: Query, evaluable: Evaluable) -> EvaluatorResult | None:
+    def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> EvaluatorResult | None:
         """The stored judgment, if the evaluable does not need a new one."""
         stored = evaluable.evaluations.get(str(self.config.evaluator_name))
         if self.config.force or stored is None or not query.is_current(stored):

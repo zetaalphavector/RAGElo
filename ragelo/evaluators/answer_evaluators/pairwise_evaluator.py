@@ -1,7 +1,10 @@
+import itertools
+import random
+
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, BaseAnswerEvaluator
 from ragelo.types.answer_formats import EvaluationAnswer, PairwiseEvaluationAnswer
 from ragelo.types.configurations import PairwiseEvaluatorConfig
-from ragelo.types.evaluables import ChatMessage, PairwiseGame
+from ragelo.types.evaluables import ChatMessage, Evaluable, PairwiseGame
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.types.query import Query
 from ragelo.types.results import PairwiseGameEvaluatorResult
@@ -98,6 +101,14 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
             {{ game.agent_b_answer.text }}
         {% endif -%}
         [The End of {% if game.agent_b_answer.conversation %}Conversation with{% else %}Answer from{% endif %} Assistant B]""")
+
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
+        """Returns the games, after adding the missing ones."""
+        pairs = [p for p in itertools.combinations(query.answers, 2) if query.get_pairwise_game(*p) is None]
+        random.shuffle(pairs)
+        for agent_a, agent_b in pairs[: max(0, self.config.n_games_per_query - len(query.pairwise_games))]:
+            query.add_pairwise_game(agent_a, agent_b)
+        return list(query.pairwise_games.values())
 
     @staticmethod
     def _get_conversation_prefix(conversation: list[ChatMessage] | None) -> list[ChatMessage]:

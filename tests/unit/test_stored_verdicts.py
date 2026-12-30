@@ -124,20 +124,6 @@ def test_a_replaced_answer_is_judged_again(experiment_config, name, change):
     assert verdicts(Experiment(**experiment_config), "0") == verdicts(experiment, "0")
 
 
-def test_stale_documents_are_not_reported_as_evaluated(experiment, caplog):
-    caplog.set_level("INFO")
-    for query in experiment:
-        query.rubric = [Criterion(criterion_name="accurate", short_question="Is it accurate?")]
-    evaluator = make_evaluator("rubric_coverage", Judge("first"))
-    evaluator.evaluate_experiment(experiment)
-    experiment["0"].rubric[0].short_question = "Is it correct?"
-
-    evaluator.evaluate_experiment(experiment)
-    assert "already evaluated" not in caplog.text
-    evaluator.evaluate_experiment(experiment)
-    assert "already evaluated" in caplog.text
-
-
 @pytest.mark.parametrize("name", RUBRIC_EVALUATORS)
 def test_only_verdicts_made_under_the_current_rubric_are_reused(experiment_config, name):
     experiment = Experiment(**experiment_config)

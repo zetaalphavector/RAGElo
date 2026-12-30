@@ -51,8 +51,14 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         self.evaluations: list[tuple[str, str, str, str]] = []
 
     def run(self, experiment: Experiment) -> EloTournamentResult:
-        """Compute score for each agent"""
+        """Computes the score of each agent.
+
+        Raises:
+            ValueError: If no game has a verdict.
+        """
         self.evaluations = self._flatten_evaluations(experiment)
+        if not self.evaluations:
+            raise ValueError("There are no judged games to rank. Run a pairwise evaluator on the experiment first.")
         agent_scores: dict[str, list[int]] = {}
         for _ in range(self.config.tournaments):
             results = self.run_tournament()
@@ -157,7 +163,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         )
         evaluation = await answer_evaluator.evaluate_async((query, game))
         assert isinstance(evaluation, PairwiseGameEvaluatorResult)
-        if evaluation.exception or evaluation.answer is None:
+        if evaluation.failed:
             raise ValueError(
                 f"Failed to evaluate game on qid={query.qid} between {agent_a} and {agent_b}: {evaluation.exception}"
             )
@@ -427,7 +433,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                     continue
 
                 assert isinstance(eval_result, PairwiseGameEvaluatorResult)
-                if eval_result.exception or eval_result.answer is None:
+                if eval_result.failed:
                     logger.warning(
                         f"Evaluation failed on qid={query.qid} between {new_agent} and {opp}: {eval_result.exception}"
                     )

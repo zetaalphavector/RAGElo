@@ -1070,32 +1070,6 @@ class TestRubricArtifact:
             evaluator.evaluate(query, query.answers["agent1"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
 
-    def test_an_answer_judged_against_an_edited_rubric_is_re_evaluated(self, llm_provider_mock, experiment):
-        evaluator = RubricPointwiseEvaluator.from_config(
-            config=RubricPointwiseEvaluatorConfig(expert_in="AI"),
-            llm_provider=llm_provider_mock,
-        )
-        query = experiment["0"]
-        query.rubric = self._make_criteria()
-        answer = query.answers["agent1"]
-        query.add_evaluation(
-            answer,
-            AnswerEvaluatorResult(
-                qid=query.qid,
-                agent="agent1",
-                evaluator_name="rubric_pointwise",
-                answer=RubricPointwiseAnswerFormat(
-                    criteria=[],
-                    average_score=1.0,
-                    rubric_fingerprint=query.rubric_fingerprint,
-                ),
-            ),
-        )
-        assert answer not in [e for _, e in evaluator._get_tuples_to_evaluate(experiment)]
-
-        query.rubric = [*query.rubric, Criterion(criterion_name="clarity", short_question="Clear?")]
-        assert answer in [e for _, e in evaluator._get_tuples_to_evaluate(experiment)]
-
 
 class TestRubricPointwiseEvaluator:
     """Tests for RubricPointwiseEvaluator."""

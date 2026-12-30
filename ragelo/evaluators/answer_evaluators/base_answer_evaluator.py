@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import itertools
 import logging
-import random
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from functools import lru_cache
-from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
+from typing import Any, ClassVar, TypeVar, get_type_hints
 
 from pydantic import BaseModel
 
@@ -19,7 +17,7 @@ from ragelo.types.answer_formats import (
     PairwiseWinner,
     RubricAnswerFormat,
 )
-from ragelo.types.configurations import BaseAnswerEvaluatorConfig, PairwiseEvaluatorConfig
+from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.evaluator_utils import answer_format_for
 from ragelo.types.types import AnswerEvaluatorTypes, result_type_registry
@@ -29,9 +27,6 @@ logger = logging.getLogger(__name__)
 
 T_AnswerConfig = TypeVar("T_AnswerConfig", bound=BaseAnswerEvaluatorConfig)
 T_AnswerResult = TypeVar("T_AnswerResult", bound=AnswerEvaluatorResult | PairwiseGameEvaluatorResult)
-
-if TYPE_CHECKING:
-    from ragelo.types.experiment import Experiment
 
 
 class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
@@ -107,27 +102,9 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             agent = evaluable.agent
         result = call_async_fn(self.evaluate_async, (query, evaluable))
 
-        if result.exception or result.answer is None:
-            raise ValueError(
-                f"Failed to evaluate qid: {query.qid} agent(s): {agent}",
-                f"Exception: {result.exception}",
-            )
+        if result.failed:
+            raise ValueError(f"Failed to evaluate qid: {query.qid} agent(s): {agent}. Exception: {result.exception}")
         return result
-
-    def evaluate_experiment(self, experiment: Experiment, n_threads: int | None = None):
-        """
-        Trigger the evaluation of all the queries in the experiment.
-        The evaluation is done in asynchronously with the number of threads defined in config.n_processes parameter.
-        This can be overwritten by the n_threads parameter.
-
-        Args:
-            experiment(Experiment): The experiment to evaluate.
-            n_threads(int): The number of threads to use for the evaluation.
-                If None, the number of threads defined in the config will be used.
-        """
-        if self.config.pairwise:
-            self.__add_pairwise_games(experiment)
-        super().evaluate_experiment(experiment, n_threads)
 
     async def evaluate_async(
         self, eval_sample: tuple[Query, Evaluable]
@@ -147,7 +124,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_answer(self, query: Query, answer: AgentAnswer) -> AnswerEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        cached = self._reusable_result(query, answer)
+        cached = self._find_reusable_result(query, answer)
         if isinstance(cached, AnswerEvaluatorResult):
             return cached
 
@@ -209,7 +186,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_game(self, query: Query, game: PairwiseGame) -> PairwiseGameEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        cached = self._reusable_result(query, game)
+        cached = self._find_reusable_result(query, game)
         if isinstance(cached, PairwiseGameEvaluatorResult):
             return cached
 
@@ -226,7 +203,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
         a_vs_b_result = await self.__evaluate_single_game(query, game)
         b_vs_a_result = await self.__evaluate_single_game(query, reversed_game)
-        failed = next((r for r in (a_vs_b_result, b_vs_a_result) if r.exception or r.answer is None), None)
+        failed = next((r for r in (a_vs_b_result, b_vs_a_result) if r.failed), None)
         if failed is not None:
             return PairwiseGameEvaluatorResult(
                 qid=query.qid,
@@ -294,7 +271,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         return await self.__augment_if_judged(result, query, game)
 
     async def __augment_if_judged(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
-        if result.answer is None or result.exception:
+        if result.failed:
             return result
         return await self._augment_judgment(result, query, evaluable)
 
@@ -331,34 +308,8 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             return self.config.result_type
         return answer_format_for(self, BaseAnswerEvaluator)
 
-    def _get_all_evaluables(self, query: Query) -> list[Evaluable]:
-        if self.config.pairwise:
-            return list(query.pairwise_games.values())
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
         return list(query.answers.values())
-
-    def _get_tuples_to_evaluate(self, experiment: Experiment) -> Sequence[tuple[Query, Evaluable]]:
-        """
-        Creates the list of pairs (query, evaluable) to evaluate
-        """
-        tuples_to_eval: list[tuple[Query, Evaluable]] = []
-        all_tuples = 0
-        for q in experiment:
-            if self.config.pairwise:
-                for g in q.pairwise_games.values():
-                    all_tuples += 1
-                    if self._reusable_result(q, g) is None:
-                        tuples_to_eval.append((q, g))
-
-            else:
-                for a in q.answers.values():
-                    all_tuples += 1
-                    if self._reusable_result(q, a) is None:
-                        tuples_to_eval.append((q, a))
-
-        if len(tuples_to_eval) == 0 and all_tuples > 0:
-            logger.info(f"All {all_tuples} answers are already evaluated")
-
-        return tuples_to_eval
 
     def _build_message(self, query: Query, answer: AgentAnswer) -> LLMInputPrompt:
         """Builds the message to send to the LLM evaluator"""
@@ -389,26 +340,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
     @classmethod
     def get_config_class(cls) -> type[BaseAnswerEvaluatorConfig]:
         return get_type_hints(cls)["config"]
-
-    def __add_pairwise_games(self, experiment: Experiment):
-        if not self.config.pairwise:
-            return
-        if not isinstance(self.config, PairwiseEvaluatorConfig):
-            raise TypeError("Trying to add pairwise games to a non-pairwise evaluator")
-        for query in experiment:
-            query_agents = list(query.answers.keys())
-            pairs = list(itertools.combinations(query_agents, 2))
-            random.shuffle(pairs)
-
-            # Filter out games that already exist
-            existing_games = [g for g in pairs if query.get_pairwise_game(g[0], g[1]) is not None]
-            games = [g for g in pairs if g not in existing_games]
-
-            games_to_add = min(self.config.n_games_per_query - len(existing_games), len(games))
-            games = games[:games_to_add]
-            for agent_a, agent_b in games:
-                query.add_pairwise_game(agent_a, agent_b)
-        experiment.save()
 
     def _filter_documents(self, query: Query) -> list[Document]:
         # Check if we will actually include documents in any prompt

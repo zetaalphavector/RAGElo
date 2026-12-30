@@ -64,6 +64,10 @@ class EvaluatorResult(BaseModel):
         "both answer orders. Rubric generation and the evidence recall and citation quality checks are not counted.",
     )
 
+    @property
+    def failed(self) -> bool:
+        return self.exception is not None or self.answer is None
+
     @field_serializer("answer")
     def serialize_answer(self, answer: EvaluationAnswer | None, _info) -> dict[str, Any] | None:
         """Serialize the answer field using its actual runtime type, not the base type."""

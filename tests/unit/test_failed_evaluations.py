@@ -1,0 +1,73 @@
+import pytest
+
+from ragelo import get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
+from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
+from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RetrievalEvaluationAnswer
+from ragelo.types.formats import LLMResponseType
+
+VERDICTS = {
+    "reasoner": RetrievalEvaluationAnswer(reasoning="Good.", score=1),
+    "pairwise": PairwiseEvaluationAnswer(
+        answer_a_analysis="Good.", answer_b_analysis="Good.", comparison_reasoning="Same.", winner="C"
+    ),
+}
+
+
+class Judge(BaseLLMProvider):
+    """Fails the calls whose prompt contains `broken`."""
+
+    def __init__(self, verdict, broken: str | None = None, error: Exception | None = None):
+        self.verdict = verdict
+        self.broken = broken
+        self.error = error
+        self.calls = 0
+
+    async def call_async(self, input, response_schema=None) -> LLMResponseType:
+        self.calls += 1
+        if self.broken is None or self.broken not in input.user_message:
+            return LLMResponseType(raw_answer="", parsed_answer=self.verdict)
+        if self.error:
+            raise self.error
+        return LLMResponseType(raw_answer="", parsed_answer=None)
+
+
+def make_evaluator(name, judge):
+    return (get_retrieval_evaluator if name == "reasoner" else get_answer_evaluator)(name, judge)
+
+
+@pytest.mark.parametrize("error", [RuntimeError("401 invalid key"), None])
+@pytest.mark.parametrize("name", VERDICTS)
+def test_failures_are_returned_and_only_they_are_judged_again(experiment, name, error):
+    broken = experiment["0"]
+    judge = Judge(VERDICTS[name], broken=broken.query, error=error)
+    with pytest.warns(UserWarning, match="evaluations failed") as caught:
+        failures = make_evaluator(name, judge).evaluate_experiment(experiment)
+
+    assert caught[0].filename == __file__
+    assert failures and {failure.qid for failure in failures} == {broken.qid}
+    items = broken.retrieved_docs if name == "reasoner" else broken.pairwise_games
+    assert not any(item.evaluations for item in items.values())
+
+    calls_for_each_item = 1 if name == "reasoner" else 2
+    judge = Judge(VERDICTS[name])
+    assert make_evaluator(name, judge).evaluate_experiment(experiment) == []
+    assert judge.calls == len(failures) * calls_for_each_item
+
+
+@pytest.mark.parametrize("name", VERDICTS)
+def test_one_query_is_judged_like_an_experiment(experiment, name):
+    query = experiment["0"]
+    items = query.retrieved_docs if name == "reasoner" else query.pairwise_games
+    judge = Judge(VERDICTS[name], broken=query.query, error=RuntimeError("401 invalid key"))
+    with pytest.warns(UserWarning, match="401 invalid key") as caught:
+        failures = make_evaluator(name, judge).evaluate_all_evaluables(query)
+    assert caught[0].filename == __file__
+    assert len(failures) == len(items) > 0
+
+    assert make_evaluator(name, Judge(VERDICTS[name])).evaluate_all_evaluables(query) == []
+    assert all(name in item.evaluations for item in items.values())
+
+
+def test_a_ranking_without_judged_games_is_an_error(experiment):
+    with pytest.raises(ValueError, match="no judged games"):
+        get_agent_ranker("elo").run(experiment)
