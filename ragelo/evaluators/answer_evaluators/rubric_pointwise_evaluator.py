@@ -4,6 +4,7 @@ from typing import cast
 
 from pydantic import BaseModel, Field, create_model
 
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import (
     AnswerEvaluatorFactory,
     BaseAnswerEvaluator,
@@ -64,7 +65,7 @@ class RubricPointwiseEvaluator(
             {{query.query}}
 
         [Agent's Report]
-            {{ answer.text }}
+            {{ answer.rendered_text }}
         """)
 
     def _build_evaluation_schema(self, rubric: list[Criterion]) -> type[BaseModel]:
@@ -116,11 +117,13 @@ class RubricPointwiseEvaluator(
             max_score=self.config.max_score,
         )
         user_prompt = self.user_prompt.render(query=query, answer=answer)
-        return LLMInputPrompt(
+        prompt = LLMInputPrompt(
             system_prompt=system_prompt,
             user_message=user_prompt,
             llm_response_schema=self._rubric_schema(query),
         )
+        documents = self._select_documents(query) if self.config.include_raw_documents else []
+        return add_context(prompt, documents, {"Agent": answer}, self.config.max_context_chars)
 
     def _process_answer(self, llm_response: LLMResponseType, query: Query) -> LLMResponseType:
         response_dict = llm_response.parsed_answer.model_dump()
@@ -133,7 +136,7 @@ class RubricPointwiseEvaluator(
                 fulfillment = response["fulfillment"]
             criteria.append(
                 CriterionEvaluationPointwise(
-                    criterion=crit_obj,
+                    criterion=crit_obj.model_copy(deep=True),
                     reasoning=response["reasoning"],
                     fulfillment=fulfillment,
                 )

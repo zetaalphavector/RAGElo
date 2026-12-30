@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from typing import Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 from pydantic.json_schema import SkipJsonSchema
 from typing_extensions import Self
 
@@ -236,6 +236,8 @@ class RDNAMEvaluationAnswer(RetrievalEvaluationAnswer):
 
 
 class Criterion(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     criterion_name: str = Field(
         description="The name of the criterion to be used to evaluate the quality of the responses. "
         "Normalized to a valid Python identifier, as it is used as a response-schema field name "

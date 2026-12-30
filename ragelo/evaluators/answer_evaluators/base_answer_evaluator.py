@@ -4,6 +4,7 @@ import itertools
 import logging
 import random
 from collections.abc import Callable, Sequence
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, get_type_hints
 
 from pydantic import BaseModel
@@ -36,7 +37,6 @@ if TYPE_CHECKING:
 class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
     config: T_AnswerConfig
     evaluable_name: str = "Agent Answer"
-    _warned_queries: ClassVar[set[str]] = set()
     answer_format: type[EvaluationAnswer] = AnswerEvaluationAnswer
     result_type: type[T_Result] = AnswerEvaluatorResult  # type: ignore[assignment]
 
@@ -147,10 +147,9 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_answer(self, query: Query, answer: AgentAnswer) -> AnswerEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in answer.evaluations and not self.config.force:
-            cached = answer.evaluations[evaluator_name]
-            if isinstance(cached, AnswerEvaluatorResult):
-                return cached
+        cached = self._reusable_result(query, answer)
+        if isinstance(cached, AnswerEvaluatorResult):
+            return cached
 
         prompt = self._with_guidelines(self._build_message(query, answer))
         response_schema = self._resolve_response_schema(prompt)
@@ -210,19 +209,13 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
     async def __evaluate_game(self, query: Query, game: PairwiseGame) -> PairwiseGameEvaluatorResult:
         evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in game.evaluations and not self.config.force:
-            cached = game.evaluations[evaluator_name]
-            if isinstance(cached, PairwiseGameEvaluatorResult):
-                return cached
+        cached = self._reusable_result(query, game)
+        if isinstance(cached, PairwiseGameEvaluatorResult):
+            return cached
 
         # Evaluate in both directions.
         # Use model_construct for the reversed game to bypass ensure_agent_order,
         # which would re-sort the agents back to the original order.
-        normal_game = PairwiseGame(
-            qid=game.qid,
-            agent_a_answer=game.agent_a_answer,
-            agent_b_answer=game.agent_b_answer,
-        )
         reversed_game = PairwiseGame.model_construct(
             qid=game.qid,
             metadata=game.metadata,
@@ -231,7 +224,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             agent_b_answer=game.agent_a_answer,
         )
 
-        a_vs_b_result = await self.__evaluate_single_game(query, normal_game)
+        a_vs_b_result = await self.__evaluate_single_game(query, game)
         b_vs_a_result = await self.__evaluate_single_game(query, reversed_game)
         failed = next((r for r in (a_vs_b_result, b_vs_a_result) if r.exception or r.answer is None), None)
         if failed is not None:
@@ -349,18 +342,17 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         """
         tuples_to_eval: list[tuple[Query, Evaluable]] = []
         all_tuples = 0
-        evaluator_name = str(self.config.evaluator_name)
         for q in experiment:
             if self.config.pairwise:
                 for g in q.pairwise_games.values():
                     all_tuples += 1
-                    if self.__needs_evaluation(q, g, evaluator_name):
+                    if self._reusable_result(q, g) is None:
                         tuples_to_eval.append((q, g))
 
             else:
                 for a in q.answers.values():
                     all_tuples += 1
-                    if self.__needs_evaluation(q, a, evaluator_name):
+                    if self._reusable_result(q, a) is None:
                         tuples_to_eval.append((q, a))
 
         if len(tuples_to_eval) == 0 and all_tuples > 0:
@@ -418,11 +410,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 query.add_pairwise_game(agent_a, agent_b)
         experiment.save()
 
-    def __needs_evaluation(self, query: Query, evaluable: Evaluable, evaluator_name: str) -> bool:
-        if self.config.force or evaluator_name not in evaluable.evaluations:
-            return True
-        return not self._is_cached_result_valid(query, evaluable.evaluations[evaluator_name])
-
     def _filter_documents(self, query: Query) -> list[Document]:
         # Check if we will actually include documents in any prompt
         system_placeholders: set[str] = set()
@@ -441,7 +428,9 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             or self.config.include_relevance_reasoning
         ):
             return []
+        return self._select_documents(query)
 
+    def _select_documents(self, query: Query) -> list[Document]:
         documents = []
         for d in query.retrieved_docs.values():
             if self.config.document_relevance_threshold is not None:
@@ -473,13 +462,18 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             if self.config.document_filter is not None and not self.config.document_filter(d):
                 continue
             documents.append(d)
-        if len(documents) == 0 and query.qid not in self._warned_queries:
-            logger.warning(
-                f"No relevant documents were retrieved for the query {query.qid}. "
-                "No documents will be provided to the Answer Evaluator."
-            )
-            self._warned_queries.add(query.qid)
+        if len(documents) == 0:
+            _warn_about_missing_documents(query.qid)
         return documents
+
+
+@lru_cache(maxsize=1024)
+def _warn_about_missing_documents(qid: str) -> None:
+    """The cache skips the warning for the 1024 latest query ids."""
+    logger.warning(
+        f"No relevant documents were retrieved for the query {qid}. "
+        "No documents will be provided to the Answer Evaluator."
+    )
 
 
 class AnswerEvaluatorFactory:

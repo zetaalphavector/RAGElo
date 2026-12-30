@@ -154,7 +154,8 @@ class PairwiseGameEvaluatorResult(EvaluatorResult):
     """Results of a pairwise game evaluator.
     Args:
         agent_a str: The first agent that provided the answer.
-        agent_b str: The second agent that provided the answer.
+        agent_b str: The second agent that provided the answer. In `answer` and `winner`, "A" is `agent_a` and "B"
+            is `agent_b`. Their order can differ from the order in the call.
         answer: The LLM-generated pairwise evaluation (typically PairwiseEvaluationAnswer).
     """
 

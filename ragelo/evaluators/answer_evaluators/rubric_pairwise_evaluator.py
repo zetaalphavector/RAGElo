@@ -4,6 +4,7 @@ from typing import Literal, cast
 
 from pydantic import BaseModel, Field, create_model
 
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, T_AnswerResult
 from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     citation_quality_criterion,
@@ -176,11 +177,14 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             query=query,
             game=game,
         )
-        return LLMInputPrompt(
+        prompt = LLMInputPrompt(
             system_prompt=system_prompt,
             user_message=user_prompt,
             llm_response_schema=self._rubric_schema(query),
         )
+        documents = self._select_documents(query) if self.config.include_raw_documents else []
+        answers = {"Agent A": game.agent_a_answer, "Agent B": game.agent_b_answer}
+        return add_context(prompt, documents, answers, self.config.max_context_chars)
 
     def _process_answer(self, llm_response: LLMResponseType, query: Query) -> LLMResponseType:
         response_dict = llm_response.parsed_answer.model_dump()
@@ -193,7 +197,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
                 response["winner"] = "C"
             criteria.append(
                 CriterionEvaluation(
-                    criterion=crit_obj,
+                    criterion=crit_obj.model_copy(deep=True),
                     agent_a_assessment=response.get("agent_a_assessment", ""),
                     agent_b_assessment=response.get("agent_b_assessment", ""),
                     winner_reasoning=response.get("winner_reasoning", response.get("reasoning", "")),

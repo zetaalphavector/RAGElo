@@ -16,7 +16,7 @@ from ragelo.types.configurations import (
     ReasonerEvaluatorConfig,
 )
 from ragelo.types.configurations.cli_configs import CLIConfig
-from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
+from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame, ToolCall
 from ragelo.types.experiment import Experiment
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
@@ -64,4 +64,5 @@ __all__ = [
     "RetrievalEvaluationAnswer",
     "RetrievalEvaluatorResult",
     "RetrievalEvaluatorTypes",
+    "ToolCall",
 ]

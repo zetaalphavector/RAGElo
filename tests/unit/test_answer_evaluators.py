@@ -1665,6 +1665,28 @@ class TestConversationSupportInPairwiseEvaluators:
         assert prefix == conversation
 
 
+class TestGameOrder:
+    def test_a_game_in_reverse_order_is_judged_in_both_orders(self, llm_provider_mock):
+        best, other = (AgentAnswer(qid="0", agent=agent, text=f"Text of {agent}.") for agent in ("z", "a"))
+        game = PairwiseGame.model_construct(qid="0", agent_a_answer=best, agent_b_answer=other, evaluations={})
+        orders = []
+
+        async def prefer_best(prompt, schema):
+            best_is_first = prompt.user_message.index(best.text) < prompt.user_message.index(other.text)
+            orders.append(best_is_first)
+            analysis = dict.fromkeys(("answer_a_analysis", "answer_b_analysis", "comparison_reasoning"), "")
+            answer = PairwiseEvaluationAnswer(**analysis, winner="A" if best_is_first else "B")
+            return LLMResponseType(raw_answer="", parsed_answer=answer)
+
+        llm_provider_mock.async_call_mocker = AsyncMock(side_effect=prefer_best)
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+
+        [(_, result)] = evaluator.run_evaluations([(Query(qid="0", query="Which one?"), game)])
+
+        assert orders == [True, False]
+        assert (result.agent_a, result.agent_b, result.winner) == ("z", "a", "A")
+
+
 class TestPRFixVerification:
     """Tests that verify the fixes from the PR review."""
 

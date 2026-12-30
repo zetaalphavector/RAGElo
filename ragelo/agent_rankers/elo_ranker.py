@@ -155,13 +155,13 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             agent_a_answer=answer_a,
             agent_b_answer=answer_b,
         )
-        query.pairwise_games[game.game_id] = game
         evaluation = await answer_evaluator.evaluate_async((query, game))
         assert isinstance(evaluation, PairwiseGameEvaluatorResult)
         if evaluation.exception or evaluation.answer is None:
             raise ValueError(
                 f"Failed to evaluate game on qid={query.qid} between {agent_a} and {agent_b}: {evaluation.exception}"
             )
+        query.pairwise_games[game.game_id] = game
         winner = evaluation.winner
         assert winner is not None
         score_val = self.score_map[winner]
@@ -412,7 +412,6 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                     agent_a_answer=query.answers[new_agent],
                     agent_b_answer=query.answers[opp],
                 )
-                query.pairwise_games[game.game_id] = game
                 batch_context.append((query, game, opp))
                 eval_coros.append(answer_evaluator.evaluate_async((query, game)))
 
@@ -434,6 +433,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                     )
                     continue
 
+                query.pairwise_games[game.game_id] = game
                 winner = eval_result.winner
                 assert winner is not None
                 score_val = self.score_map[winner]

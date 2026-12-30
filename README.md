@@ -126,6 +126,42 @@ Every evaluator config and the rubric generator accept `guidelines`, free text f
 
 `evaluate_experiment` and `evaluate_all_evaluables` generate any missing rubric before they start judging, so every answer in a run is graded against the same criteria. Judging a single answer directly with `evaluate()` does not generate one: set `query.rubric`, pass `rubrics=` in the config, or run the generator below.
 
+#### Showing the context of an answer
+
+The judge sees only the question and the answer by default. It can also see the context: the documents supplied with the question, the tool calls of each agent, and the files that each agent wrote.
+
+```python
+from ragelo import get_answer_evaluator
+from ragelo.types.answer_formats import Criterion
+from ragelo.types.evaluables import AgentAnswer, Document, ToolCall
+from ragelo.types.query import Query
+
+query = Query(
+    qid="q0",
+    query="Summarize this and save the revenue as a note.",
+    rubric=[Criterion(criterion_name="note_is_correct", short_question="Does the note have the correct revenue?")],
+)
+query.add_retrieved_doc(Document(qid="q0", did="report.pdf", text="Revenue was 4.2 million euros."))
+answer = AgentAnswer(
+    qid="q0",
+    agent="agent1",
+    text="Revenue was 4.2 million euros. I saved a note.",
+    tool_calls=[ToolCall(name="create_note", input={"title": "Revenue"}, result="Saved.")],
+    files=[Document(qid="q0", did="Revenue", text="4.2 million euros")],
+)
+
+evaluator = get_answer_evaluator("rubric_pointwise", llm_provider="openai", include_raw_documents=True)
+result = evaluator.evaluate(query, answer)
+```
+
+- **Documents:** set `include_raw_documents=True` to show the documents of the query. `document_filter` and `document_relevance_threshold` still apply. If two documents have the same id, only one is shown.
+- **Tool calls and files:** the judge sees them when the answer has them. Use `None` if you did not record them. Use `[]` if there were none.
+- **Long text:** RAGElo cuts it and tells the judge. Documents, tool calls and files can each have 60,000 characters. Change this with `max_context_chars`. Headings are not counted.
+- **Agent names:** RAGElo does not show them. If your own texts contain a name, the judge can see it. A conversation shows the sender of each message.
+- **Jev:** its rubric evaluators show the context, but not the rules that explain it.
+
+To change a stored answer, pass the changed answer to `experiment.add_agent_answer(..., force=True)`. Then run the evaluators again before you reopen the experiment. If you reopen it first, the old verdict comes back.
+
 #### Generating the rubric yourself
 
 Generating rubrics as a separate pass lets you inspect and edit them before anything is graded against them:

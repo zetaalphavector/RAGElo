@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, ClassVar
 
 from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
@@ -58,12 +58,16 @@ class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
     n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
     pairwise: bool = Field(default=True, description="Whether or not to the evaluator is pairwise")
+    required_placeholders: ClassVar[set[str]] = {
+        "query.query",
+        "game.agent_a_answer.text",
+        "game.agent_b_answer.text",
+    }
 
     @field_validator("user_prompt", mode="after")
     def validate_user_prompt(cls, prompt: Template) -> Template:
         placeholders = get_placeholders_and_tags(prompt)
-        required = {"query.query", "game.agent_a_answer.text", "game.agent_b_answer.text"}
-        missing = sorted(required - placeholders)
+        missing = sorted(cls.required_placeholders - placeholders)
         if missing:
             raise ValueError(f"The user prompt is missing placeholders: {', '.join(missing)}")
         return prompt
@@ -153,6 +157,12 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, PairwiseDomainExpertEvaluator
     citation_quality_weight: float = Field(
         default=1.0, description="Weight for the citation quality criterion in the final score."
     )
+    max_context_chars: int = Field(
+        default=60_000,
+        gt=0,
+        description="How much context the judge sees, in characters. Documents, tool calls and files each get this "
+        "limit. Longer text is cut.",
+    )
 
 
 class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase):
@@ -187,6 +197,7 @@ class RubricPointwiseEvaluatorConfig(RubricEvaluatorConfigBase):
         description="The response schema for the LLM.",
     )
     pairwise: bool = False
+    required_placeholders: ClassVar[set[str]] = {"query.query", "answer.text"}
     graduated_scoring: bool = Field(
         default=False,
         description="Use a graduated numeric scale (0 to max_score) instead of binary yes/no fulfillment.",

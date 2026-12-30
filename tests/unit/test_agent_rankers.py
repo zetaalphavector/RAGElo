@@ -335,3 +335,46 @@ class TestEloRanker:
         assert game.agent_a_answer.agent == "agent1"
         assert game.agent_b_answer.agent == "agent2"
         assert "pairwise" in game.evaluations
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["single", "batch"])
+    async def test_a_failed_replay_keeps_the_stored_verdict(
+        self, elo_ranker, experiment, pairwise_answer_evaluation, path
+    ):
+        query = experiment["0"]
+        game = query.add_pairwise_game("agent1", "agent2")
+        experiment.add_evaluation((query, game), pairwise_answer_evaluation)
+        failure = PairwiseGameEvaluatorResult(
+            qid="0", agent_a="agent1", agent_b="agent2", evaluator_name="pairwise", exception="Timeout"
+        )
+        failing_evaluator = MagicMock()
+        failing_evaluator.config.pairwise = True
+        failing_evaluator.evaluate_async = AsyncMock(return_value=failure)
+
+        if path == "single":
+            with pytest.raises(ValueError, match="Timeout"):
+                await elo_ranker.run_single_game(query, "agent1", "agent2", failing_evaluator, experiment=experiment)
+        else:
+            await elo_ranker.add_agent_without_games(experiment, "agent2", failing_evaluator)
+
+        failing_evaluator.evaluate_async.assert_awaited()
+        assert query.get_pairwise_game("agent1", "agent2").evaluations == {"pairwise": pairwise_answer_evaluation}
+
+    def test_a_reloaded_game_in_reverse_order_keeps_its_winner(
+        self, base_experiment_config, pairwise_answer_evaluation, tmp_path
+    ):
+        config = {**base_experiment_config, "save_on_disk": True, "save_path": str(tmp_path / "e.json")}
+        experiment = Experiment(**config)
+        query = experiment["0"]
+        game = PairwiseGame.model_construct(
+            qid="0", agent_a_answer=query.answers["agent2"], agent_b_answer=query.answers["agent1"], evaluations={}
+        )
+        query.pairwise_games[game.game_id] = game
+        names = {"agent_a": "agent2", "agent_b": "agent1"}
+        experiment.add_evaluation((query, game), pairwise_answer_evaluation.model_copy(update=names))
+        experiment.save()
+
+        result = EloRanker(EloAgentRankerConfig(tournaments=1)).run(Experiment(**config))
+
+        assert pairwise_answer_evaluation.winner == "A"
+        assert result.wins == {"agent2": 1}

@@ -68,6 +68,7 @@ flowchart TB
 | retriever → experiment | the `Retriever` protocol returning `RetrievedDocument`s | `run_retrievers` records the mapping key as the agent name and pools by `did`, so one judgement serves every system that surfaced the document. A `did` arriving with different text raises rather than silently merging two corpora. |
 | generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any judging starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
 | artifact → judgment | `RubricJudgment.rubric_fingerprint` | A rubric judgment is only meaningful against the rubric it was made against. Recording which one lets an edit to a single query's rubric re-judge that query and nothing else, instead of forcing `force=True` over the whole experiment. |
+| judgment → storage slot | `Query.add_evaluation` | An evaluable keeps one judgment per evaluator. The results file keeps the older ones too. The same rules pick the one to keep in a run and on a reload. A judgment for the current rubric is replaced only with `force=True`, and only by another one for that rubric. A reload uses `force=True`, so the last of them in the file wins. A judgment without a fingerprint counts as current, but any forced one replaces it. A failed judgment never replaces one that has an answer. |
 | judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so its `answer` union says what it can *store*. Deriving the request schema from that union's first member would let a reordering change what the LLM is asked for. |
 | judge → storage | the `answer_format` tag plus `Field(discriminator=...)` | Structural matching cannot separate formats where one declares a superset of another's fields, and it fails silently by dropping the surplus. |
 | judgment → measure | `GradedJudgment` / `SubtopicJudgment` | The metrics layer asks a judgment what it contributes. A judge with a new payload needs no change in `get_qrels` or `get_rubric_qrels`. |
@@ -113,6 +114,20 @@ Per-evaluable work that genuinely needs its own LLM calls has its own hook, `_au
 reached only after the evaluable has been judged successfully. That is how the built-in
 evidence-recall and citation-quality criteria attach. Neither rubric evaluator overrides
 `evaluate_async` any more, so neither can bypass the judgment cache or swallow an exception.
+
+### The context of an answer is quoted, cut and appended in one place
+
+`add_context` adds the documents, tool calls and written files at the end of the prompt. Only the rubric evaluators
+use it. An answer without context gets the plain prompt.
+
+- **Quoting:** documents, tools and agents are not trusted. Each line of their text starts with `| `, names included.
+  They cannot fake a heading or a cut marker.
+- **Known gap:** the question and the answer are not quoted. They can contain a fake `[Context]` line or cut marker.
+  The system prompt tells the judge how to spot a fake. A judge can ignore that.
+- **Cutting:** only the prompt is cut. The stored text stays whole. The limit is in characters, because each provider
+  counts tokens in its own way.
+- **Jev:** it sees the context without the rules. The provider sends the system prompt only for questions that have no
+  instructions, and the Jev rubric evaluators always set them.
 
 ### Aggregates are derived, not judged
 

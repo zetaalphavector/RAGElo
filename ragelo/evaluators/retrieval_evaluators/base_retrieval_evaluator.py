@@ -111,11 +111,9 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             raise TypeError(f"can't evaluate a {type_name} in a Retrieval Evaluator")
 
         exc = None
-        evaluator_name = str(self.config.evaluator_name)
-        if evaluator_name in document.evaluations and not self.config.force:
-            cached_eval = document.evaluations[evaluator_name]
-            if isinstance(cached_eval, RetrievalEvaluatorResult) and self._is_cached_result_valid(query, cached_eval):
-                return cached_eval
+        cached = self._reusable_result(query, document)
+        if isinstance(cached, RetrievalEvaluatorResult):
+            return cached
 
         llm_input = self._with_guidelines(self._build_message(query, document))
         answer_type = self._resolve_response_schema(llm_input)
@@ -152,10 +150,9 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         tuples_to_eval = []
         all_tuples = 0
         missing_evaluations = 0
-        evaluator_name = str(self.config.evaluator_name)
         for q in experiment:
             for d in q.retrieved_docs.values():
-                if evaluator_name not in d.evaluations:
+                if self._reusable_result(q, d) is None:
                     missing_evaluations += 1
                 tuples_to_eval.append((q, d))
                 all_tuples += 1

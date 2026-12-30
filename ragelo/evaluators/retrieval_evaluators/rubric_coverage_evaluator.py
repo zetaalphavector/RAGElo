@@ -145,7 +145,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         if self.config.graduated_scoring:
             criteria = [
                 CriterionEvaluationPointwise(
-                    criterion=criterion,
+                    criterion=criterion.model_copy(deep=True),
                     reasoning=response[criterion.criterion_name]["reasoning"],
                     fulfillment=response[criterion.criterion_name]["score"] / self.config.max_score,
                 )
@@ -155,7 +155,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         else:
             criteria = [
                 CriterionEvaluationPointwise(
-                    criterion=criterion,
+                    criterion=criterion.model_copy(deep=True),
                     reasoning="",
                     fulfillment=bool(response.get(criterion.criterion_name)),
                 )

@@ -403,7 +403,7 @@ class Experiment:
             agent (str | None): The agent that generated the answer. If not provided, a default name will be generated.
             query_id (str | None): The query to which the answer should be added.
                 If not provided, a default ID will be generated.
-            force (bool): Whether to overwrite existing answers. Defaults to False.
+            force (bool): Whether to overwrite an existing answer (see `Query.add_agent_answer`). Defaults to False.
             exist_ok (bool): Whether to raise an error if the answer already exists. Defaults to False.
             should_save (bool): Whether to persist the experiment state after adding the answer.
                 Defaults to True.
@@ -466,6 +466,8 @@ class Experiment:
                 raise ValueError(f"Query {qid} not found in queries")
             evaluable = eval_tuple[1]
             added = self.queries[qid].add_evaluation(evaluable, evaluation, force=force, exist_ok=exist_ok)
+            if added and should_save:
+                self.__save_unsaved_results(self.queries[qid])
         if not added:
             return
         if should_save:
@@ -814,6 +816,8 @@ class Experiment:
         Raises:
             ValueError: If `cache_path` is None and caching is enabled.
         """
+        for query in self:
+            self.__save_unsaved_results(query)
         if not self.save_on_disk:
             return
         output_path = output_path or self.save_path
@@ -839,6 +843,11 @@ class Experiment:
         with temp_path.open("w") as f:
             json.dump(output_dict, f, indent=4, ensure_ascii=False)
         temp_path.replace(output_path)
+
+    def __save_unsaved_results(self, query: Query):
+        while query._unsaved_results:
+            self.save_result(query._unsaved_results[0])
+            query._unsaved_results.pop(0)
 
     def save_result(self, result: EvaluatorResult | EloTournamentResult):
         """
@@ -1141,8 +1150,6 @@ class Experiment:
         for qid, q_data in queries_data.items():
             self.queries[qid] = Query.model_validate({**q_data, "qid": qid})
 
-        self._load_results_from_cache(self.evaluations_cache_path)
-
     def _load_results_from_cache(self, cache_path: Path | None):
         if cache_path is None:
             return
@@ -1213,6 +1220,7 @@ class Experiment:
                 result,
                 should_save=False,
                 exist_ok=True,
+                force=True,
                 should_print=False,
             )
 

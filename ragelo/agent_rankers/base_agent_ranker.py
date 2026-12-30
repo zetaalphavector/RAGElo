@@ -54,8 +54,8 @@ class AgentRanker(Generic[T_RankerConfig]):
                     evaluations.append(
                         (
                             query.qid,
-                            game.agent_a_answer.agent,
-                            game.agent_b_answer.agent,
+                            evaluation.agent_a,
+                            evaluation.agent_b,
                             winner,
                         )
                     )

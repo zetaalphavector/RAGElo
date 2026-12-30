@@ -140,5 +140,11 @@ class TestRubricFingerprint:
         query.rubric[0].short_question = "Does it say since when, exactly?"
         assert query.rubric_fingerprint != fingerprint
 
+    def test_an_integer_weight_keeps_the_fingerprint_after_a_reload(self):
+        query = Query(qid="0", query="q", rubric=_criteria())
+        query.rubric[0].weight = 2
+
+        assert Query.model_validate_json(query.model_dump_json()).rubric_fingerprint == query.rubric_fingerprint
+
     def test_a_query_without_a_rubric_has_no_fingerprint(self):
         assert Query(qid="0", query="q").rubric_fingerprint is None
