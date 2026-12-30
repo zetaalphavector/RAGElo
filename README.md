@@ -344,6 +344,15 @@ elo_ranker.run(experiment)
 
 The experiment is save as a JSON in `ragelo_cache/experiment_name.json`. 
 
+To get the evaluations as a table, with one row for each evaluation:
+
+```python
+import pandas
+
+experiment.get_results("results.csv")  # Writes a CSV file
+df = pandas.DataFrame(experiment.get_results())  # Or use the rows directly
+```
+
 ### ⚖️ Comparing two retrieval systems end-to-end
 
 To A/B test retrieval systems, wrap each one in the `Retriever` protocol: any object with an async `retrieve(query, top_k)` method returning ranked `RetrievedDocument`s. `Experiment.run_retrievers` pools whatever they return, a retrieval evaluator evaluates the pool, and `compare_retrieval` reports the paired difference (metrics require `pip install 'ragelo[eval]'`):

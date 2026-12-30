@@ -7,6 +7,7 @@ For most use cases, this class should be the main entry point to interact with R
 from __future__ import annotations
 
 import asyncio
+import csv
 import json
 import logging
 import os
@@ -81,6 +82,8 @@ class Experiment:
             relevant. Optionally saves the result to output_path with output_format.
         get_runs(agents, output_path, output_format): Gets the runs (retrieval results) for the provided agents for
             all the queries. Optionally saves the result to output_path with output_format.
+        get_results(output_path): Gets the evaluations as a table, with one row for each evaluation. Optionally saves
+            the table to output_path as a CSV file.
         save(): Saves the current state of the queries object to disk as a JSON object to `cache_path`.
         save_result(result): Saves an evaluation result to the `evaluations_cache_path` file.
         add_retrieved_docs_from_runfile(run_file_path, corpus, top_k): Adds retrieved documents from a trec-formatted
@@ -787,6 +790,33 @@ class Experiment:
 
         return runs_by_agent
 
+    def get_results(self, output_path: str | Path | None = None) -> list[dict[str, Any]]:
+        """Returns the evaluations as a table.
+
+        Each evaluation is one row, and all rows have the same columns. The value is None if a column does
+        not apply. Lists, dictionaries and the Elo ratings are not included.
+
+        Args:
+            output_path: The CSV file to write the table to.
+        """
+        rows = [
+            {"qid": query.qid, "query": query.query, **result.flatten()}
+            for query in self
+            for evaluable in (
+                *query.retrieved_docs.values(),
+                *query.answers.values(),
+                *query.pairwise_games.values(),
+            )
+            for result in evaluable.evaluations.values()
+        ]
+        columns = dict.fromkeys(name for row in rows for name in row)
+        if output_path:
+            with open(output_path, "w", encoding="utf-8", newline="") as f:
+                writer = csv.DictWriter(f, columns)
+                writer.writeheader()
+                writer.writerows(rows)
+        return [{name: row.get(name) for name in columns} for row in rows]
+
     def get_run_files(
         self,
         agents: list[str] | None = None,
@@ -1167,7 +1197,7 @@ class Experiment:
                 continue
             try:
                 if evaluator_name == "EloTournament":
-                    result = EloTournamentResult.model_validate(result)
+                    self.elo_tournaments.append(EloTournamentResult.model_validate(result))
                     continue
                 # Disambiguate retrieval vs. answer evaluators (which can share names
                 # like "domain_expert") by inspecting the persisted dict shape:
