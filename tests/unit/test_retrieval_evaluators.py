@@ -449,7 +449,7 @@ class TestGuidelines:
         guided = calls[1][0][0]
         assert guided.system_prompt.startswith(plain.system_prompt)
         assert guided.system_prompt.endswith("<guidelines>\nPrefer primary sources.\n</guidelines>")
-        assert "The user message carries only the material to evaluate." in guided.system_prompt
+        assert "The user message contains only the context to evaluate." in guided.system_prompt
         assert guided.user_message == plain.user_message
 
     def test_rubric_evaluators_pass_guidelines_on_to_rubric_generation(self, llm_provider_mock, experiment):

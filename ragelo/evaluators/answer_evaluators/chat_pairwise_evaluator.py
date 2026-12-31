@@ -37,7 +37,7 @@ class ChatPairwiseEvaluator(PairwiseAnswerEvaluator):
         ## Evaluation Guidelines
         Your evaluation should consider the evaluation objectives listed below:
         - If an answer contains non-relevant details, it should not be preferred over one that only use relevant information.
-        - Avoid any position biases and ensure that the order in which the responses were presented does not 
+        - Avoid any position biases and ensure that the order in which the responses were presented does not influence your decision.
         - Do not allow the length of the responses to influence your evaluation.
         - Be as objective as possible.
 
