@@ -16,7 +16,8 @@ from typer.testing import CliRunner
 
 from ragelo.cli.args import cli_type, config_command, config_parameters
 from ragelo.cli.cli import app
-from ragelo.types import BaseConfig
+from ragelo.types import BaseConfig, CLIConfig, EloAgentRankerConfig, PairwiseEvaluatorConfig
+from ragelo.types.configurations.cli_configs import BaseCLIConfig
 from ragelo.types.types import RetrievalEvaluatorTypes
 
 
@@ -150,3 +151,8 @@ class TestParsing:
     )
     def test_prompts_schemas_and_callables_are_not_options(self, hidden):
         assert refuses("answer-evaluator pairwise", [hidden, "x"]) == "NoSuchOption"
+
+
+def test_no_option_of_run_all_is_ignored():
+    options = CLIConfig.model_fields.keys() - BaseCLIConfig.model_fields - {"documents_csv_file", "answers_csv_file"}
+    assert options <= PairwiseEvaluatorConfig.model_fields.keys() | EloAgentRankerConfig.model_fields.keys()

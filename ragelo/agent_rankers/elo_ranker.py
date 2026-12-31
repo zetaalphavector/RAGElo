@@ -155,7 +155,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         experiment: Experiment | None = None,
     ) -> PairwiseGameEvaluatorResult:
         """Plays one game between two agents."""
-        if not answer_evaluator.config.pairwise:
+        if not answer_evaluator.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
         if agent_a not in query.answers:
             raise ValueError(f"Agent {agent_a} not found in query")
@@ -283,7 +283,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         agent_callable: Callable[[str, str], Awaitable[tuple[str, list[Any]]]] | None = None,
     ) -> EloTournamentResult:
         """Estimates the Elo rating of a new agent."""
-        if not answer_evaluator.config.pairwise:
+        if not answer_evaluator.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
 
         if new_agent not in self.agents_scores:

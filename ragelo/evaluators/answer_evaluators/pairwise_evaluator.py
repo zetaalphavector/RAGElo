@@ -17,6 +17,7 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
     """Compares two answers and picks the better one, or a tie. The judge also explains the choice."""
 
     config: PairwiseEvaluatorConfig
+    pairwise = True
     answer_format: type[EvaluationAnswer] = PairwiseEvaluationAnswer
     result_type = PairwiseGameEvaluatorResult
     user_prompt_document = "[{did}] {doc}"

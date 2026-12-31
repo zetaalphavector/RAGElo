@@ -87,8 +87,8 @@ class CLIRDNAMEvaluatorConfig(CLIEvaluatorConfig, RDNAMEvaluatorConfig):
 class CLIPairwiseDomainExpertEvaluatorConfig(CLIEvaluatorConfig, PairwiseDomainExpertEvaluatorConfig):
     add_reasoning: bool = Field(
         default=False,
-        description="If set to True, a reasoning retrieval evaluator will run, and the reasoning of the quality "
-        "  of the retrieved results will be included in the prompt for the pairwise games.",
+        description="Evaluate the documents with the `reasoner` evaluator first, and add the results to the "
+        "prompts of the games.",
     )
     expert_in: str = " "
 
@@ -96,8 +96,8 @@ class CLIPairwiseDomainExpertEvaluatorConfig(CLIEvaluatorConfig, PairwiseDomainE
 class CLIPairwiseEvaluatorConfig(CLIEvaluatorConfig, PairwiseEvaluatorConfig):
     add_reasoning: bool = Field(
         default=False,
-        description="If set to True, a reasoning retrieval evaluator will run, and the reasoning of the quality "
-        "  of the retrieved results will be included in the prompt for the pairwise games.",
+        description="Evaluate the documents with the `reasoner` evaluator first, and add the results to the "
+        "prompts of the games.",
     )
 
 
@@ -110,10 +110,10 @@ class CLIConfig(BaseCLIConfig):
     answers_csv_file: Positional = Field(
         default="answers.csv",
         description="The path to the answers CSV file. The file should contain at least the following columns: "
-        "qid, did, answer. Any additional columns will be considered as metadata.",
+        "qid, agent, answer. Any additional columns will be considered as metadata.",
     )
 
-    k: int = Field(default=100, description="Number of pairwise games to generate")
+    n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
     initial_score: int = Field(default=1000, description="The initial Elo score for each agent")
     elo_k: int = Field(default=32, description="The K factor for the Elo ranking algorithm")
 

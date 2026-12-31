@@ -28,7 +28,7 @@ class JevConfiguration(LLMProviderConfig):
     batch_size: int = Field(
         default=10,
         ge=1,
-        description="How many prompts with one batch key, such as the documents of one query, are asked in one request.",
+        description="The maximum number of documents, answers or games of one query in one request.",
     )
     batch_wait: float = Field(
         default=0.02, ge=0, description="Seconds a prompt waits for others to share its request."

@@ -13,7 +13,7 @@ class BaseConfig(BaseModel):
 
     force: bool = Field(
         default=False,
-        description="Force the execution of the commands and overwrite any existing files.",
+        description="Evaluate again, even if an evaluation already exists.",
     )
     rich_print: bool = Field(default=False, description="Use rich to print colorful outputs.")
     show_results: bool = Field(

@@ -29,6 +29,7 @@ T_AnswerConfig = TypeVar("T_AnswerConfig", bound=BaseAnswerEvaluatorConfig)
 
 class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
     config: T_AnswerConfig
+    pairwise: ClassVar[bool] = False
     evaluable_name: str = "Agent Answer"
     answer_format: type[EvaluationAnswer] = AnswerEvaluationAnswer
     result_type: type[T_Result] = AnswerEvaluatorResult  # type: ignore[assignment]
@@ -114,7 +115,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
         evaluable: AgentAnswer | PairwiseGame
 
-        if self.config.pairwise:
+        if self.pairwise:
             if answer_a is None or answer_b is None:
                 raise ValueError(f"{self.config.evaluator_name} compares two answers. Pass `answer_a` and `answer_b`.")
             answer_a = AgentAnswer.assemble_answer(answer_a, query.qid, "answer_a", answer_a_metadata)

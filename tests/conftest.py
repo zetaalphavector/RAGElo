@@ -696,7 +696,6 @@ def base_answer_eval_config(base_eval_config, answer_eval_format):
 @pytest.fixture
 def pairwise_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(exclude_unset=True, exclude={"llm_response_schema"})
-    base_config["pairwise"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.PAIRWISE
     base_config["user_prompt"] = """
         Query: {{ query.query }}
@@ -715,7 +714,6 @@ def chat_pairwise_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(
         exclude_unset=True, exclude={"user_prompt", "system_prompt", "llm_response_schema"}
     )
-    base_config["pairwise"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.CHAT_PAIRWISE
 
     return PairwiseEvaluatorConfig(**base_config)
@@ -726,7 +724,6 @@ def domain_expert_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(
         exclude_unset=True, exclude={"user_prompt", "system_prompt", "llm_response_schema"}
     )
-    base_config["pairwise"] = True
     base_config["expert_in"] = "Computer Science"
     base_config["include_raw_documents"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.DOMAIN_EXPERT
