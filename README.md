@@ -152,8 +152,8 @@ answer_evaluator.evaluate_experiment(experiment)
 elo_ranker.run(experiment)
 # Output:
 #   ------- Agents Elo Ratings -------
-#   agent1         : 1035.7(±2.9)
-#   agent2         : 961.3(±2.9)
+#   agent1         : 1030.5(±0.0)
+#   agent2         : 969.5(±0.0)
 #   ± shows how much the rating changes with the order of the games.
 ```
 
@@ -299,7 +299,7 @@ generator = get_rubric_generator(
     llm_provider="openai",
     expert_in="Machine Learning",
     n_criteria=5,
-    source="reference_answer",  # or "documents" (the default)
+    source="documents",  # the default, or "reference_answer"
 )
 generator.generate_experiment(experiment)  # writes query.rubric for every query without one
 
@@ -621,8 +621,8 @@ Evaluating Agent Answers 100% ━━━━━━━━━━━━━━━━�
 ✅ Done!
 Total evaluations: 2
 ------- Agents Elo Ratings -------
-agent1         : 1033.0(±0.0)
-agent2         : 966.0(±0.0)
+agent1         : 1030.5(±0.0)
+agent2         : 969.5(±0.0)
 ± shows how much the rating changes with the order of the games.
 ```
 
