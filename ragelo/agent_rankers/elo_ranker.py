@@ -128,23 +128,27 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             if experiment:
                 experiment.save()
 
-        answer_a, answer_b = query.answers[agent_a], query.answers[agent_b]
-        evaluation = await answer_evaluator.evaluate_async(query, answer_a=answer_a, answer_b=answer_b)
-        self.__add_game(query, evaluation, experiment)
+        evaluation = await answer_evaluator._evaluate_one(query, self.__get_game(query, agent_a, agent_b))
+        self.__add_result(query, evaluation, experiment)
         return evaluation
 
-    def __add_game(self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None) -> None:
-        """Stores a game and updates the ratings."""
+    @staticmethod
+    def __get_game(query: Query, agent_a: str, agent_b: str) -> PairwiseGame:
+        return query.get_pairwise_game(agent_a, agent_b) or query.add_pairwise_game(agent_a, agent_b)
+
+    def __add_result(
+        self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None
+    ) -> None:
+        """Stores the result of a game and updates the ratings."""
         agent_a, agent_b, winner = evaluation.agent_a, evaluation.agent_b, evaluation.winner
         assert winner is not None
-        game = PairwiseGame(
-            qid=query.qid, agent_a_answer=query.answers[agent_a], agent_b_answer=query.answers[agent_b]
-        )
-        query.pairwise_games[game.game_id] = game
         self.__count_game(agent_a, agent_b, winner)
         self.update_rankings(agent_a, agent_b, self.score_map[winner])
-        if experiment is not None:
-            experiment.add_evaluation((query, game), evaluation, exist_ok=True, should_print=False)
+        game = self.__get_game(query, agent_a, agent_b)
+        if experiment is None:
+            query.add_evaluation(game, evaluation, exist_ok=True, force=True)
+        else:
+            experiment.add_evaluation((query, game), evaluation, exist_ok=True, force=True, should_print=False)
 
     def __count_game(self, agent_a: str, agent_b: str, winner: str) -> None:
         self.total_games += 1
@@ -402,10 +406,8 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
 
             evaluations = await asyncio.gather(
                 *(
-                    answer_evaluator.evaluate_async(
-                        queries_by_id[qid],
-                        answer_a=queries_by_id[qid].answers[new_agent],
-                        answer_b=queries_by_id[qid].answers[opp],
+                    answer_evaluator._evaluate_one(
+                        queries_by_id[qid], self.__get_game(queries_by_id[qid], new_agent, opp)
                     )
                     for qid, opp in batch
                 ),
@@ -417,7 +419,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 if isinstance(evaluation, BaseException):
                     logger.warning(str(evaluation))
                     continue
-                self.__add_game(queries_by_id[qid], evaluation, experiment)
+                self.__add_result(queries_by_id[qid], evaluation, experiment)
                 if evaluation.winning_agent == new_agent:
                     observed_success_sum += 1.0
                 elif evaluation.winning_agent is None:

@@ -54,7 +54,7 @@ class FileRetriever:
 
     @classmethod
     def from_run_file(cls, path: str | Path) -> FileRetriever:
-        run_file = RunFile.model_validate_json(Path(path).read_text())
+        run_file = RunFile.model_validate_json(Path(path).read_text(encoding="utf-8"))
         runs: dict[str, list[RetrievedDocument]] = {}
         skipped = 0
         for qid, documents in run_file.runs.items():

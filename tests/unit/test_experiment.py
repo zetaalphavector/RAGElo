@@ -804,34 +804,6 @@ class TestExperiment:
                 if "answer" in result:
                     assert isinstance(result["answer"], dict), "Answer should be serialized as dict"
 
-    def test_clear_evaluations(
-        self,
-        experiment,
-        retrieval_evaluation,
-        answer_evaluation,
-        pairwise_answer_evaluation,
-        elo_tournament_result,
-    ):
-        """Test clearing all evaluations"""
-        # Add evaluations
-        query = experiment["0"]
-        doc = query.retrieved_docs["0"]
-        answer = query.answers["agent1"]
-        game = query.add_pairwise_game("agent1", "agent2")
-
-        experiment.add_evaluation((query, doc), retrieval_evaluation, should_save=False)
-        experiment.add_evaluation((query, answer), answer_evaluation, should_save=False)
-        experiment.add_evaluation((query, game), pairwise_answer_evaluation, should_save=False)
-        experiment.add_evaluation(None, elo_tournament_result, should_save=False)
-
-        # Clear evaluations
-        experiment._Experiment__clear_all_evaluations()
-
-        # Verify evaluations were cleared
-        assert len(query.retrieved_docs["0"].evaluations) == 0
-        assert len(query.answers["agent1"].evaluations) == 0
-        assert len(experiment.elo_tournaments) == 0
-
     def test_get_runs(self, tmp_path, experiment_with_retrieval_scores):
         """Test getting retrieval runs"""
         runs = experiment_with_retrieval_scores.get_runs()

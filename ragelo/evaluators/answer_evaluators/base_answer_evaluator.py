@@ -109,7 +109,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                     "`retrieved_documents` would be ignored. Create the evaluator with "
                     "`include_raw_documents=True` to show them to the judge."
                 )
-            query.retrieved_docs = documents
+            query = query.model_copy(update={"retrieved_docs": documents})
 
         evaluable: AgentAnswer | PairwiseGame
 

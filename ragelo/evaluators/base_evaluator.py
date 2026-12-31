@@ -139,8 +139,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         pairs = [(query, evaluable) for evaluable in self._prepare_evaluables(query)]
 
         def store(pair: tuple[Query, Evaluable], result: EvaluatorResult) -> None:
-            if query.add_evaluation(pair[1], result, exist_ok=True, force=self.config.force):
-                query._unsaved_results.append(result)
+            query.add_evaluation(pair[1], result, exist_ok=True, force=self.config.force)
 
         return await self.__evaluate_pairs(pairs, store, n_threads)
 

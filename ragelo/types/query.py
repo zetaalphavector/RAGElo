@@ -77,7 +77,6 @@ class Query(BaseModel):
     retrieved_docs: dict[str, Document] = {}
     answers: dict[str, AgentAnswer] = {}
     pairwise_games: dict[str, PairwiseGame] = {}
-    _unsaved_results: list[EvaluatorResult] = PrivateAttr(default_factory=list)
     _replaced_ids: set[tuple[str, str]] = PrivateAttr(default_factory=set)
 
     @property
@@ -178,7 +177,7 @@ class Query(BaseModel):
             if score is None:
                 rank = 1 + sum(agent in document.retrieved_by for document in self.retrieved_docs.values())
                 score = stored.retrieved_by.get(agent, 1 / rank)
-            stored.add_retrieved_by(agent, score, force, exist_ok)
+            stored.add_retrieved_by(agent, score, force)
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:
         """Adds the answer of an agent.
@@ -240,7 +239,6 @@ class Query(BaseModel):
         The next save of the experiment removes them from the results file.
         """
         self._replaced_ids.add((field, value))
-        self._unsaved_results = [result for result in self._unsaved_results if getattr(result, field, None) != value]
 
     def get_pairwise_game(self, agent_a: str, agent_b: str) -> PairwiseGame | None:
         sorted_agents = sorted([agent_a, agent_b])

@@ -215,5 +215,5 @@ def test_an_experiment_in_memory_is_saved_to_a_path(tmp_path, caplog):
     assert reopened.elo_tournaments == [TOURNAMENT]
 
     assert "Overwriting" not in caplog.text
-    Experiment("table", save_on_disk=False).save(tmp_path / "other.json")
+    Experiment("table", save_on_disk=False).save(tmp_path / "copy.json")
     assert "Overwriting" in caplog.text

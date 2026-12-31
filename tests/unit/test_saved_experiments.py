@@ -1,0 +1,151 @@
+import os
+import subprocess
+import sys
+
+import pytest
+
+from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
+
+
+def build(path, name="saved", **options):
+    experiment = Experiment(name, save_path=path, **options)
+    if "q" not in experiment:
+        experiment.add_query("What is the capital of Brazil?", query_id="q")
+        experiment.add_retrieved_doc("Brasília.", "q", "d", agent="a")
+        for agent in ("a", "b"):
+            experiment.add_agent_answer(f"answer of {agent}", agent, "q")
+    return experiment
+
+
+def evaluate(experiment, llm_provider, **options):
+    get_retrieval_evaluator("reasoner", llm_provider, **options).evaluate_experiment(experiment)
+
+
+def count(experiment):
+    return sum(len(document.evaluations) for query in experiment for document in query.retrieved_docs.values())
+
+
+def test_two_files_with_the_same_name_keep_their_own_evaluations(tmp_path, llm_provider_mock):
+    evaluate(build(tmp_path / "one.json"), llm_provider_mock)
+    build(tmp_path / "two.json")
+
+    assert count(Experiment("saved", tmp_path / "one.json")) == 1
+    assert count(Experiment("saved", tmp_path / "two.json")) == 0
+
+
+def test_a_copy_contains_the_evaluations(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    evaluate(experiment, llm_provider_mock)
+    (tmp_path / "copy").mkdir()
+    experiment.save(tmp_path / "copy" / "two.json")
+
+    assert count(Experiment("saved", tmp_path / "copy" / "two.json")) == 1
+
+
+def test_a_copied_query_keeps_its_evaluations(tmp_path, llm_provider_mock):
+    source = build(tmp_path / "one.json")
+    evaluate(source, llm_provider_mock)
+    target = Experiment("target", tmp_path / "two.json")
+    target.add_query(source["q"])
+
+    assert count(Experiment("target", tmp_path / "two.json")) == 1
+    assert len((tmp_path / "one_results.jsonl").read_text().splitlines()) == 1
+
+
+def test_cleared_evaluations_do_not_come_back(tmp_path, llm_provider_mock):
+    evaluate(build(tmp_path / "one.json"), llm_provider_mock)
+
+    assert count(Experiment("saved", tmp_path / "one.json", clear_evaluations=True)) == 0
+    assert count(Experiment("saved", tmp_path / "one.json")) == 0
+
+
+def test_a_cut_line_does_not_affect_the_next_one(tmp_path, llm_provider_mock):
+    evaluate(build(tmp_path / "one.json"), llm_provider_mock)
+    results = tmp_path / "one_results.jsonl"
+    results.write_text(results.read_text()[:-20])
+
+    evaluate(Experiment("saved", tmp_path / "one.json"), llm_provider_mock)
+
+    assert count(Experiment("saved", tmp_path / "one.json")) == 1
+
+
+def test_the_encoding_of_the_files_does_not_depend_on_the_system(tmp_path):
+    script = """
+import warnings
+from ragelo import Experiment, FileRetriever
+warnings.filterwarnings("error", category=EncodingWarning, module="ragelo")
+for _ in range(2):
+    experiment = Experiment("saved", "one.json")
+    experiment.add_query("首都?", query_id="q")
+    experiment.add_retrieved_doc("Brasília", "q", "d", agent="a", force=True)
+experiment.save("two.json")
+experiment.get_runs(output_path="runs")
+experiment.get_runs(output_path="runs.json", output_format="json")
+experiment.get_qrels(output_path="qrels")
+experiment.get_run_files(output_dir="files")
+FileRetriever.from_run_file("files/a.json")
+"""
+    environment = {**os.environ, "PYTHONPATH": os.getcwd()}
+    subprocess.run(
+        [sys.executable, "-X", "warn_default_encoding", "-c", script], cwd=tmp_path, env=environment, check=True
+    )
+
+
+def test_changed_rows_of_csv_files_are_reported(tmp_path, caplog):
+    rows = {
+        "queries": "qid,query\nq,{}?\n",
+        "documents": "qid,did,document\nq,d,{}\n",
+        "answers": "qid,agent,answer\nq,a,{}\n",
+    }
+    paths = {f"{name}_csv_path": str(tmp_path / f"{name}.csv") for name in rows}
+
+    def open_with(value):
+        for name, row in rows.items():
+            (tmp_path / f"{name}.csv").write_text(row.format(value))
+        return Experiment("saved", tmp_path / "one.json", **paths)
+
+    open_with("old")
+    open_with("old")
+    assert not [record for record in caplog.records if record.levelname == "WARNING"]
+
+    experiment = open_with("new")
+    assert len([record for record in caplog.records if "ignored" in record.message]) == 3
+    assert experiment["q"].answers["a"].text == "old"
+
+    experiment.add_documents_from_csv(paths["documents_csv_path"], force=True)
+    experiment.add_agent_answers_from_csv(paths["answers_csv_path"], force=True)
+    reopened = Experiment("saved", tmp_path / "one.json")["q"]
+    assert (reopened.retrieved_docs["d"].text, reopened.answers["a"].text) == ("new", "new")
+
+
+def test_a_second_system_with_known_documents_is_saved(tmp_path):
+    path = tmp_path / "documents.csv"
+    path.write_text("qid,did,document,agent\nq,d,Brasília.,b\n")
+    build(tmp_path / "one.json").add_documents_from_csv(str(path), agent_col="agent")
+
+    assert Experiment("saved", tmp_path / "one.json")["q"].retrieval_systems == {"a", "b"}
+
+
+def test_a_single_evaluation_does_not_change_the_query(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    evaluator = get_answer_evaluator("custom_prompt", llm_provider_mock, include_raw_documents=True)
+
+    evaluator.evaluate(experiment["q"], "an answer", retrieved_documents=["another document"])
+
+    assert list(experiment["q"].retrieved_docs) == ["d"]
+
+
+@pytest.mark.parametrize("with_experiment", [True, False])
+def test_a_single_game_keeps_the_other_evaluations(tmp_path, llm_provider_mock, with_experiment):
+    experiment = build(tmp_path / "one.json")
+    get_answer_evaluator("pairwise", llm_provider_mock, name="first").evaluate_experiment(experiment)
+    second = get_answer_evaluator("pairwise", llm_provider_mock, name="second")
+    ranker = get_agent_ranker("elo")
+
+    for _ in range(2):
+        ranker.run_single_game(experiment["q"], "b", "a", second, experiment=experiment if with_experiment else None)
+    experiment.save()
+
+    [game] = Experiment("saved", tmp_path / "one.json")["q"].pairwise_games.values()
+    assert list(game.evaluations) == ["first", "second"]
+    assert llm_provider_mock.async_call_mocker.call_count == 4

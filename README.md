@@ -662,7 +662,7 @@ agent2         : 969.5(±0.0)
 ± shows how much the rating changes with the order of the games.
 ```
 
-By default, the experiment is saved to `ragelo_cache/<experiment>.json`, and its evaluations to `ragelo_cache/<experiment>_results.jsonl`. With `--output-file`, both files go to the folder of that file. The path is relative to `--data-dir`.
+By default, the experiment is saved to `ragelo_cache/<experiment>.json`, and its evaluations to `ragelo_cache/<experiment>_results.jsonl`. With `--output-file tutorial.json`, the files are `tutorial.json` and `tutorial_results.jsonl`. The path is relative to `--data-dir`.
 
 You can open the output file in Python:
 
@@ -723,7 +723,7 @@ ragelo retrieval-evaluator reasoner \
   --output-file experiment-docs.json \
   --show-results
 ```
-The evaluations are saved to `<experiment>_results.jsonl`. If you run the command again, it only evaluates the documents without an evaluation. Use `--force` to evaluate all of them again.
+The evaluations are saved to `experiment-docs_results.jsonl`. If you run the command again, it only evaluates the documents without an evaluation. Use `--force` to evaluate all of them again.
 
 Domain expert example:
 ```bash

@@ -4,7 +4,6 @@ import asyncio
 import csv
 import json
 import logging
-import os
 import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -73,18 +72,18 @@ class Experiment:
         """Creates an experiment, or reopens a saved one.
 
         If the files of the experiment exist, their content is loaded first. Then the CSV files add the queries,
-        documents and answers that are missing.
+        documents and answers that are missing. A warning is logged if a row is different from the saved one.
 
         Args:
             experiment_name: The name of the experiment. It is also used in the names of its files.
             save_path: The JSON file for the queries, documents and answers. Defaults to
                 `ragelo_cache/<experiment_name>.json`.
-            evaluations_cache_path: The JSON Lines file for the evaluations. Defaults to
-                `<experiment_name>_results.jsonl`, in the same folder as `save_path`.
+            evaluations_cache_path: The JSON Lines file for the evaluations. Defaults to the name
+                of `save_path` with `_results.jsonl` at the end.
             save_on_disk: Whether to save the experiment to these files.
             show_results: Whether to print each new evaluation.
             rich_print: Whether to print with colors.
-            clear_evaluations: Whether to start without the saved evaluations.
+            clear_evaluations: Whether to delete the saved evaluations.
             queries_csv_path: A CSV file with queries.
             query_id_col: The column of the query id in all the CSV files. Defaults to a common name, such as
                 'qid' or 'query_id'.
@@ -100,6 +99,7 @@ class Experiment:
 
         self.experiment_name = experiment_name
         self.queries: dict[str, Query] = {}
+        self.__saved_results: dict[int, EvaluatorResult] = {}
         self.elo_tournaments: list[EloTournamentResult] = []
         self.rich_print = rich_print
         self.save_on_disk = save_on_disk
@@ -112,7 +112,7 @@ class Experiment:
             if not self.save_path:
                 self.save_path = Path("ragelo_cache") / f"{self.experiment_name}.json"
             if not self.evaluations_cache_path:
-                self.evaluations_cache_path = self.save_path.with_name(f"{self.experiment_name}_results.jsonl")
+                self.evaluations_cache_path = self.__get_results_path(self.save_path)
             self.save_path.parent.mkdir(parents=True, exist_ok=True)
             self.save_path.touch()
             if self.save_path.stat().st_size > 0:
@@ -120,7 +120,8 @@ class Experiment:
                 if not self.evaluations_cache_path.is_file():
                     logger.warning(
                         f"The experiment was opened without evaluations, because {self.evaluations_cache_path} does not "
-                        "exist. If they are in another file, pass its path as evaluations_cache_path."
+                        "exist. If they are in another file, pass its path as evaluations_cache_path. Before version 0.8.0, "
+                        f"the name of the file was {self.experiment_name}_results.jsonl."
                     )
             self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
             self.evaluations_cache_path.touch()
@@ -128,29 +129,20 @@ class Experiment:
             logger.info("No save path provided. Will not save the experiment to disk.")
 
         if queries_csv_path:
-            self.add_queries_from_csv(queries_csv_path, query_id_col, query_text_col, exist_ok=True)
+            self.add_queries_from_csv(queries_csv_path, query_id_col, query_text_col)
         if documents_csv_path:
             self.add_documents_from_csv(
-                documents_csv_path,
-                document_id_col,
-                document_text_col,
-                query_id_col,
-                agent_col,
-                exist_ok=True,
+                documents_csv_path, document_id_col, document_text_col, query_id_col, agent_col
             )
         if answers_csv_path:
-            self.add_agent_answers_from_csv(
-                answers_csv_path,
-                agent_col,
-                answer_text_col,
-                query_id_col,
-                exist_ok=True,
-            )
+            self.add_agent_answers_from_csv(answers_csv_path, agent_col, answer_text_col, query_id_col)
 
         if self.evaluations_cache_path and self.evaluations_cache_path.is_file():
-            self._load_results_from_cache(self.evaluations_cache_path)
-        if clear_evaluations:
-            self.__clear_all_evaluations()
+            if not clear_evaluations:
+                self._load_results_from_cache(self.evaluations_cache_path)
+            elif self.save_on_disk:
+                logger.warning(f"Removing the evaluations in {self.evaluations_cache_path}")
+                self.evaluations_cache_path.write_text("")
         self.save()
 
     def add_query(
@@ -438,7 +430,7 @@ class Experiment:
         """
         if isinstance(evaluation, EloTournamentResult):
             if should_save:
-                self.__save_unsaved_results(self)
+                self.__save_new_results(self)
             self.elo_tournaments.append(evaluation)
             added = True
         elif eval_tuple is None:
@@ -450,10 +442,10 @@ class Experiment:
             evaluable = eval_tuple[1]
             added = self.queries[qid].add_evaluation(evaluable, evaluation, force=force, exist_ok=exist_ok)
             if added and should_save:
-                self.__save_unsaved_results([self.queries[qid]])
+                self.__save_new_results([self.queries[qid]])
         if not added:
             return
-        if should_save:
+        if should_save and isinstance(evaluation, EloTournamentResult):
             self.save_result(evaluation)
         if should_print is None:
             should_print = self.show_results
@@ -634,7 +626,7 @@ class Experiment:
         evaluator_name = retrieval_evaluator_name or find_labeler(self, "relevance")
         qrels = {qid: query.get_qrels(relevance_threshold, evaluator_name) for qid, query in self.queries.items()}
         if output_path:
-            with open(output_path, "w") as f:
+            with open(output_path, "w", encoding="utf-8") as f:
                 if output_format.lower() == "trec":
                     for qid, qrel in qrels.items():
                         f.writelines(f"{qid} Q0 {did} {rel}\n" for did, rel in qrel.items())
@@ -676,19 +668,19 @@ class Experiment:
                 if not output_path.is_dir():
                     output_path.mkdir(exist_ok=True)
                 for agent, run in runs_by_agent.items():
-                    with (output_path / f"{agent}.run").open("w") as f:
+                    with (output_path / f"{agent}.run").open("w", encoding="utf-8") as f:
                         for qid, docs in run.items():
                             sorted_scores = sorted(docs.items(), key=lambda x: x[1], reverse=True)
                             for idx, (did, score) in enumerate(sorted_scores):
                                 f.write(f"{qid} Q0 {did} {idx + 1} {score} {agent}\n")
             elif output_format.lower() == "json":
-                with output_path.open("w") as f:
+                with output_path.open("w", encoding="utf-8") as f:
                     json.dump(runs_by_agent, f)
 
         return runs_by_agent
 
-    def __evaluations(self) -> Iterator[tuple[Query, EvaluatorResult]]:
-        for query in self:
+    def __evaluations(self, queries: Iterable[Query] | None = None) -> Iterator[tuple[Query, EvaluatorResult]]:
+        for query in self if queries is None else queries:
             for evaluable in (
                 *query.retrieved_docs.values(),
                 *query.answers.values(),
@@ -750,7 +742,9 @@ class Experiment:
             output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
             for agent, run_file in run_files.items():
-                (output_dir / f"{agent}.json").write_text(run_file.model_dump_json(indent=2, exclude_none=True))
+                (output_dir / f"{agent}.json").write_text(
+                    run_file.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
+                )
             logger.info(f"Wrote {len(run_files)} run files to {output_dir}")
         return run_files
 
@@ -759,30 +753,31 @@ class Experiment:
 
         The evaluations are not in this file. They are saved to `evaluations_cache_path`.
 
-        If `save_on_disk` is False, nothing is saved without an `output_path`. With it, the evaluations are written
-        to `<experiment_name>_results.jsonl` in the same folder. Both files are overwritten. A warning is logged if
-        the old results file has evaluations that are not in this experiment.
+        With an `output_path`, a copy of the experiment is saved. Its evaluations are written to a file that ends in
+        `_results.jsonl`, in the same folder. Both files are overwritten. A warning is logged if the old results file
+        has evaluations that are not in this experiment.
 
         Args:
-            output_path: The file to write. Defaults to `save_path`.
+            output_path: The file to write. Defaults to `save_path`. If `save_on_disk` is False, nothing is saved without
+                it.
         """
-        self.__save_unsaved_results(self)
+        self.__save_new_results(self)
         if not self.save_on_disk and output_path is None:
             return
         output_path = output_path or self.save_path
         if output_path is None:
             raise ValueError("Cannot save experiment without a save path")
         output_path = Path(output_path)
-        if not self.save_on_disk:
+        if not (self.save_on_disk and self.save_path and output_path.resolve() == self.save_path.resolve()):
             results = [*(result for _, result in self.__evaluations()), *self.elo_tournaments]
             lines = [f"{result.model_dump_json()}\n" for result in results]
-            results_path = output_path.with_name(f"{self.experiment_name}_results.jsonl")
+            results_path = self.__get_results_path(output_path)
             if results_path.exists():
-                with results_path.open() as f:
+                with results_path.open(encoding="utf-8") as f:
                     lost = set(f) - set(lines)
                 if lost:
                     logger.warning(f"Overwriting {results_path}. {len(lost)} results in it are not in this experiment")
-            with results_path.open("w") as f:
+            with results_path.open("w", encoding="utf-8") as f:
                 f.writelines(lines)
         output_dict: dict[str, Any] = {}
 
@@ -800,12 +795,16 @@ class Experiment:
 
         self.__write_file(output_path, [json.dumps(output_dict, indent=4, ensure_ascii=False)])
 
-    def __save_unsaved_results(self, queries: Iterable[Query]) -> None:
+    @staticmethod
+    def __get_results_path(path: Path) -> Path:
+        return path.with_name(f"{path.stem}_results.jsonl")
+
+    def __save_new_results(self, queries: Iterable[Query]) -> None:
         self.__remove_replaced_results(queries)
-        for query in queries:
-            while query._unsaved_results:
-                self.save_result(query._unsaved_results[0])
-                query._unsaved_results.pop(0)
+        for _, result in self.__evaluations(queries):
+            if id(result) not in self.__saved_results:
+                self.save_result(result)
+                self.__saved_results[id(result)] = result
 
     def __remove_replaced_results(self, queries: Iterable[Query]) -> None:
         """Removes the results of replaced documents, answers and games from the results file.
@@ -830,7 +829,7 @@ class Experiment:
             return any(result.get(field) == value for field, value in replaced.get(result.get("qid"), ()))
 
         if self.save_on_disk and self.evaluations_cache_path:
-            with self.evaluations_cache_path.open() as f:
+            with self.evaluations_cache_path.open(encoding="utf-8") as f:
                 kept = [line for line in f if not is_replaced(line)]
             self.__write_file(self.evaluations_cache_path, kept)
         for qid in replaced:
@@ -840,7 +839,7 @@ class Experiment:
     def __write_file(path: Path, lines: Iterable[str]) -> None:
         """Replaces a file in one step."""
         temp_path = path.with_name(f"{path.name}.tmp")
-        with temp_path.open("w") as f:
+        with temp_path.open("w", encoding="utf-8") as f:
             f.writelines(lines)
         temp_path.replace(path)
 
@@ -855,7 +854,7 @@ class Experiment:
         if self.evaluations_cache_path is None:
             raise ValueError("Results cache path not set. Cannot dump result")
 
-        with open(self.evaluations_cache_path, "a+") as f:
+        with open(self.evaluations_cache_path, "a", encoding="utf-8") as f:
             f.write(result.model_dump_json() + "\n")
 
     def add_queries_from_csv(
@@ -889,6 +888,7 @@ class Experiment:
         query_id_col: str | None = None,
         agent_col: str | None = None,
         exist_ok: bool = False,
+        force: bool = False,
     ):
         """Adds the retrieved documents in a CSV file.
 
@@ -902,6 +902,7 @@ class Experiment:
             agent_col: The column of the agent name. If it is None, or if the file does not have this column, the
                 documents are added without an agent. The order of the rows is the ranking of the agent.
             exist_ok: Whether to skip the warning about a document that is already there with a different text.
+            force: Whether to replace documents that are already there with a different text or metadata.
         """
         documents_read = 0
         warned_queries = set()
@@ -923,10 +924,9 @@ class Experiment:
             documents_read += did not in self.queries[qid].retrieved_docs
             doc = Document(qid=qid, did=did, text=row["text"])
             doc.add_metadata(metadata)
-            self.add_retrieved_doc(doc, agent=agent, exist_ok=exist_ok, should_save=False)
-        if documents_read > 0:
-            logger.info(f"Loaded {documents_read} new documents from {file_path}")
-            self.save()
+            self.add_retrieved_doc(doc, agent=agent, force=force, exist_ok=exist_ok, should_save=False)
+        logger.info(f"Loaded {documents_read} new documents from {file_path}")
+        self.save()
 
     def add_retrieved_docs_from_runfile(
         self,
@@ -974,6 +974,7 @@ class Experiment:
         answer_text_col: str = "answer",
         query_id_col: str | None = None,
         exist_ok: bool = False,
+        force: bool = False,
     ):
         """Adds the answers in a CSV file.
 
@@ -985,6 +986,7 @@ class Experiment:
             answer_text_col: The column of the answer text.
             query_id_col: The column of the query id. Defaults to a common name, such as 'qid' or 'query_id'.
             exist_ok: Whether to skip the warning about a different answer that is already there.
+            force: Whether to replace answers that are already there. Changed answers are evaluated again.
         """
         answers_read = 0
         warned_queries = set()
@@ -998,10 +1000,9 @@ class Experiment:
                 continue
             answer = AgentAnswer(qid=qid, agent=agent, text=row["answer"])
             answer.add_metadata(metadata)
-            answers_read += self.add_agent_answer(answer, exist_ok=exist_ok, should_save=False)
-        if answers_read > 0:
-            logger.info(f"Loaded {answers_read} answers from {file_path}")
-            self.save()
+            answers_read += self.add_agent_answer(answer, force=force, exist_ok=exist_ok, should_save=False)
+        logger.info(f"Loaded {answers_read} answers from {file_path}")
+        self.save()
 
     def add_answers_from_multiple_csv(
         self,
@@ -1039,43 +1040,11 @@ class Experiment:
         if added_rows > 0:
             self.save()
 
-    def __clear_all_evaluations(self, should_save: bool = False):
-        logger.warning(f"Clearing all evaluations for {len(self)} queries")
-        doc_eval_count = 0
-        game_eval_count = 0
-        answer_eval_count = 0
-        for query in self.queries.values():
-            for doc in query.retrieved_docs.values():
-                if len(doc.evaluations) > 0:
-                    doc_eval_count += len(doc.evaluations)
-                doc.evaluations = {}
-            for game in query.pairwise_games.values():
-                if len(game.evaluations) > 0:
-                    game_eval_count += len(game.evaluations)
-                game.evaluations = {}
-            for answer in query.answers.values():
-                if len(answer.evaluations) > 0:
-                    answer_eval_count += len(answer.evaluations)
-                answer.evaluations = {}
-        self.elo_tournaments = []
-        if doc_eval_count > 0 or game_eval_count > 0 or answer_eval_count > 0:
-            logger.info(
-                f"Cleared {doc_eval_count} document evaluations, {game_eval_count} game evaluations, "
-                f"and {answer_eval_count} answer evaluations"
-            )
-
-        if should_save:
-            if self.evaluations_cache_path and os.path.isfile(self.evaluations_cache_path):
-                with open(self.evaluations_cache_path, "w"):
-                    pass
-
-            self.save()
-
     def _load_from_cache(self, cache_path: Path):
         if not cache_path.is_file():
             raise FileNotFoundError(f"Cache file {cache_path} not found")
         logger.info(f"Loading existing experiment from {cache_path}")
-        with cache_path.open() as f:
+        with cache_path.open(encoding="utf-8") as f:
             try:
                 data = json.load(f)
             except json.JSONDecodeError:
@@ -1093,7 +1062,7 @@ class Experiment:
     def _load_results_from_cache(self, cache_path: Path | None):
         if cache_path is None:
             return
-        with cache_path.open() as f:
+        with cache_path.open(encoding="utf-8") as f:
             lines = f.readlines()
         for line in lines:
             try:
@@ -1121,6 +1090,10 @@ class Experiment:
                 force=True,
                 should_print=False,
             )
+        self.__saved_results = {id(result): result for _, result in self.__evaluations()}
+        if self.save_on_disk and lines and not lines[-1].endswith("\n"):
+            with cache_path.open("a", encoding="utf-8") as f:
+                f.write("\n")
 
     def __find_evaluable(self, result: dict[str, Any]) -> Evaluable:
         """Returns the document, the answer or the game of a saved result."""
@@ -1154,8 +1127,8 @@ class Experiment:
         Args:
             experiment_name: The name of the experiment.
             path: The JSON file with the queries, documents and answers.
-            evaluations_cache_path: The JSON Lines file with the evaluations. Defaults to
-                `<experiment_name>_results.jsonl`, in the same folder as `path`.
+            evaluations_cache_path: The JSON Lines file with the evaluations. Defaults to the
+                name of `path` with `_results.jsonl` at the end.
 
         Raises:
             FileNotFoundError: If the file does not exist.

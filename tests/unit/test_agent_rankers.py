@@ -214,7 +214,7 @@ class TestEloRanker:
         game = query.add_pairwise_game("agent1", "agent2")
         experiment.add_evaluation((query, game), pairwise_answer_evaluation)
         judge = Judge()
-        evaluator = get_answer_evaluator("pairwise", judge)
+        evaluator = get_answer_evaluator("pairwise", judge, force=True)
 
         if path == "single":
             with pytest.raises(ValueError, match="Timeout"):

@@ -87,15 +87,10 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
                 raise ValueError("did must be a string or convertible to a string")
         return v
 
-    def add_retrieved_by(self, agent: str, score: float | None = None, force: bool = False, exist_ok: bool = False):
+    def add_retrieved_by(self, agent: str, score: float | None = None, force: bool = False):
         """Adds the score of an agent that retrieved the document."""
-        if agent in self.retrieved_by and not force:
-            if not exist_ok:
-                logger.info(f"Document with did {self.did} already retrieved by agent {agent}")
-            return
-        if score is None:
-            score = 1.0
-        self.retrieved_by[agent] = score
+        if force or agent not in self.retrieved_by:
+            self.retrieved_by[agent] = 1.0 if score is None else score
 
     def __str__(self) -> str:
         if len(self.text) > 100:
