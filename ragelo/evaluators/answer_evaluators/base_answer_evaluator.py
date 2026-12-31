@@ -1,6 +1,5 @@
 import logging
 from collections.abc import Callable
-from functools import lru_cache
 from typing import Any, ClassVar, TypeVar
 
 from pydantic import BaseModel
@@ -18,7 +17,7 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import call_async_fn
+from ragelo.utils import call_async_fn, warn_once
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +27,7 @@ T_AnswerConfig = TypeVar("T_AnswerConfig", bound=BaseAnswerEvaluatorConfig)
 class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
     config: T_AnswerConfig
     pairwise: ClassVar[bool] = False
+    _required_input: str = "a query with an answer"
     evaluable_name: str = "Agent Answer"
     answer_format: type[EvaluationAnswer] = AnswerEvaluationAnswer
     result_type: type[T_Result] = AnswerEvaluatorResult  # type: ignore[assignment]
@@ -292,7 +292,13 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             or self.config.include_relevance_reasoning
         ):
             return []
-        return self._select_documents(query)
+        documents = self._select_documents(query)
+        if self.config.include_relevance_score and documents and not any(d.evaluation for d in documents):
+            warn_once(
+                f"`include_relevance_score` is set in the {self.name} evaluator, but at least one retrieved document "
+                "doesn't have a score. Run a retrieval evaluator first."
+            )
+        return documents
 
     def _select_documents(self, query: Query) -> list[Document]:
         documents = []
@@ -327,17 +333,11 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 continue
             documents.append(d)
         if not documents and (query.retrieved_docs or self.config.include_raw_documents):
-            _warn_about_missing_documents(query.qid)
+            warn_once(
+                f"No relevant documents were retrieved for the query {query.qid}. "
+                "No documents will be provided to the Answer Evaluator."
+            )
         return documents
-
-
-@lru_cache(maxsize=1024)
-def _warn_about_missing_documents(qid: str) -> None:
-    """The cache skips the warning for the 1024 latest query ids."""
-    logger.warning(
-        f"No relevant documents were retrieved for the query {qid}. "
-        "No documents will be provided to the Answer Evaluator."
-    )
 
 
 class AnswerEvaluatorFactory:
@@ -366,9 +366,7 @@ class AnswerEvaluatorFactory:
             llm_provider_instance = get_llm_provider(llm_provider, **provider_kwargs)
         else:
             llm_provider_instance = llm_provider
-        if config is None:
-            config_class = cls.registry[evaluator_name].get_config_class()
-            config = config_class(**kwargs)
+        config = cls.registry[evaluator_name].get_config_class().build(config, kwargs)
         return cls.registry[evaluator_name].from_config(config, llm_provider_instance)
 
 

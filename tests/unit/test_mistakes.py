@@ -1,0 +1,92 @@
+import pytest
+
+from ragelo import (
+    Experiment,
+    get_agent_ranker,
+    get_answer_evaluator,
+    get_llm_provider,
+    get_retrieval_evaluator,
+    get_rubric_generator,
+)
+from ragelo.types.configurations import (
+    CustomPromptEvaluatorConfig,
+    EloAgentRankerConfig,
+    OpenAIConfiguration,
+    PairwiseEvaluatorConfig,
+    RubricGeneratorConfig,
+)
+from ragelo.utils import warn_once
+
+
+@pytest.fixture(autouse=True)
+def no_earlier_warnings():
+    warn_once.cache_clear()
+
+
+@pytest.fixture
+def one_agent():
+    experiment = Experiment("one agent", save_on_disk=False)
+    for qid in ("q0", "q1"):
+        experiment.add_query("What is the capital of Brazil?", qid)
+        experiment.add_retrieved_doc("Brasília is the capital.", qid, "d0")
+        experiment.add_agent_answer("Brasília.", "agent1", qid)
+    return experiment
+
+
+@pytest.mark.parametrize("scope", ["experiment", "query"])
+def test_a_pairwise_evaluator_with_one_agent_warns(one_agent, llm_provider_mock, caplog, scope):
+    evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+    if scope == "experiment":
+        evaluator.evaluate_experiment(one_agent)
+    else:
+        evaluator.evaluate_all_evaluables(one_agent["q0"])
+    assert "answers from two agents" in caplog.text
+
+
+def test_a_known_query_with_a_new_text_warns(one_agent, caplog):
+    one_agent.add_query("What is the capital of Brazil?", "q0")
+    assert not caplog.records
+    one_agent.add_query("What is the capital of France?", "q0")
+    assert "force=True" in caplog.text
+    assert one_agent["q0"].query == "What is the capital of Brazil?"
+
+
+def test_missing_relevance_scores_warn_once(one_agent, llm_provider_mock, caplog):
+    evaluator = get_answer_evaluator(
+        "custom_prompt",
+        llm_provider_mock,
+        user_prompt="{{ query.query }} {{ answer.text }}",
+        include_relevance_score=True,
+    )
+    evaluator.evaluate_experiment(one_agent)
+    assert caplog.text.count("include_relevance_score") == 1
+
+
+def test_a_missing_name_in_a_prompt_warns_once(one_agent, llm_provider_mock, caplog):
+    prompt = """
+        {{ query.query }} {{ document.text }} {{ document.metadta }}
+        {% if document.metadata %}{{ document.metadata.year }}{% endif %}
+    """
+    get_retrieval_evaluator("custom_prompt", llm_provider_mock, user_prompt=prompt).evaluate_experiment(one_agent)
+    assert caplog.text.count("`metadta`") == 1
+    assert "`year`" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "create",
+    [
+        lambda llm: get_answer_evaluator("pairwise", llm, config=PairwiseEvaluatorConfig(), force=True),
+        lambda llm: get_retrieval_evaluator(
+            "custom_prompt",
+            llm,
+            config=CustomPromptEvaluatorConfig(user_prompt="{{ query.query }} {{ document.text }}"),
+            force=True,
+        ),
+        lambda llm: get_rubric_generator(llm, config=RubricGeneratorConfig(), n_criteria=3),
+        lambda _: get_agent_ranker("elo", config=EloAgentRankerConfig(), seed=1),
+        lambda _: get_llm_provider("openai", config=OpenAIConfiguration(api_key="key"), model="large"),
+    ],
+)
+def test_options_next_to_a_config_raise(llm_provider_mock, create):
+    with pytest.raises(ValueError, match="config"):
+        create(llm_provider_mock)

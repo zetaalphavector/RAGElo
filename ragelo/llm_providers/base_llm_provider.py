@@ -98,22 +98,15 @@ class LLMProviderFactory:
         config: LLMProviderConfig | None = None,
         **kwargs,
     ) -> BaseLLMProvider:
-        if config is None:
-            class_ = cls.registry[name]
-            type_config = class_.get_config_class()
-            if "api_key" not in kwargs and "api_key" in type_config.model_fields:
-                api_key = os.environ.get(class_.api_key_env_var)
-                if not api_key:
-                    # Check if the key is actually required
-                    api_key_field = type_config.model_fields["api_key"]
-                    is_required = api_key_field.is_required()
-                    if is_required:
-                        raise ValueError(f"API key not found in environment variable {class_.api_key_env_var}")
-                    else:
-                        api_key = api_key_field.default
+        class_ = cls.registry[name]
+        type_config = class_.get_config_class()
+        if config is None and "api_key" not in kwargs and "api_key" in type_config.model_fields:
+            api_key = os.environ.get(class_.api_key_env_var)
+            if api_key:
                 kwargs["api_key"] = api_key
-            config = type_config(**kwargs)
-        return cls.registry[name].from_config(config)
+            elif type_config.model_fields["api_key"].is_required():
+                raise ValueError(f"API key not found in environment variable {class_.api_key_env_var}")
+        return class_.from_config(type_config.build(config, kwargs))
 
 
 def split_llm_provider_kwargs(name: str, kwargs: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:

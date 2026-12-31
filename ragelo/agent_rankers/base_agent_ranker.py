@@ -85,9 +85,7 @@ class AgentRankerFactory:
         config: AgentRankerConfig | None = None,
         **kwargs,
     ) -> AgentRanker[Any]:
-        if config is None:
-            config_class = cls.registry[ranker_name].get_config_class()
-            config = config_class(**kwargs)
+        config = cls.registry[ranker_name].get_config_class().build(config, kwargs)
         return cls.registry[ranker_name].from_config(config)
 
 

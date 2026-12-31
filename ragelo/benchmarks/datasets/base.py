@@ -112,9 +112,7 @@ class DatasetFactory:
     def create(
         cls, dataset_name: BenchmarkDatasetTypes, config: BenchmarkDatasetConfig | None = None, **kwargs: Any
     ) -> Dataset[Any, Any]:
-        if config is None:
-            config_class = cls.registry[dataset_name].get_config_class()
-            config = config_class(**kwargs)
+        config = cls.registry[dataset_name].get_config_class().build(config, kwargs)
         return cls.registry[dataset_name](config)
 
 

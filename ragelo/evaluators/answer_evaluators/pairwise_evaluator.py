@@ -18,6 +18,7 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
 
     config: PairwiseEvaluatorConfig
     pairwise = True
+    _required_input = "a query with answers from two agents"
     answer_format: type[EvaluationAnswer] = PairwiseEvaluationAnswer
     result_type = PairwiseGameEvaluatorResult
     user_prompt_document = "[{did}] {doc}"

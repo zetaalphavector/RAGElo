@@ -1,5 +1,5 @@
 import warnings
-from typing import Any
+from typing import Any, Self
 
 from jinja2 import Template
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -26,6 +26,22 @@ class Configuration(BaseModel):
                 stacklevel=3,
             )
         return options
+
+    @classmethod
+    def build(cls, config: Self | None, options: dict[str, Any]) -> Self:
+        """Returns the config, or a new one with the options.
+
+        Raises:
+            ValueError: If there is a config and also options.
+        """
+        if config is None:
+            return cls(**options)
+        if options:
+            raise ValueError(
+                f"The options {', '.join(sorted(options))} have no effect together with `config`. "
+                "Set them in the config object."
+            )
+        return config
 
 
 class BaseConfig(Configuration):

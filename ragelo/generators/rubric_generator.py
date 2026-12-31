@@ -212,6 +212,4 @@ def get_rubric_generator(
     if isinstance(llm_provider, str):
         provider_kwargs, kwargs = split_llm_provider_kwargs(llm_provider, kwargs)
         llm_provider = get_llm_provider(llm_provider, **provider_kwargs)
-    if config is None:
-        config = RubricGeneratorConfig(**kwargs)
-    return RubricGenerator(config, llm_provider)
+    return RubricGenerator(RubricGeneratorConfig.build(config, kwargs), llm_provider)

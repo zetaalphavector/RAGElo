@@ -36,6 +36,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     system_prompt: Template | None = None
     user_prompt: Template
     evaluable_name: str = "Evaluable"
+    _required_input: str = "a query with something to evaluate"
     result_type: type[T_Result]
     answer_format: type[EvaluationAnswer]
 
@@ -148,6 +149,9 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         n_threads: int | None,
     ) -> tuple[list[EvaluatorResult], int]:
         """Returns the failures and the number of evaluations."""
+        if not pairs:
+            logger.warning(f"The {self.name} evaluator has nothing to evaluate. It needs {self._required_input}.")
+            return [], 0
         pending_pairs = [pair for pair in pairs if self._find_reusable_result(*pair) is None]
         if not pending_pairs:
             logger.info(f"Nothing to evaluate: {len(pairs)} {self.evaluable_name}s already have an evaluation.")

@@ -22,6 +22,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
     config: T_Config
     evaluable_name: str = "Retrieved document"
     result_type: type[RetrievalEvaluatorResult] = RetrievalEvaluatorResult
+    _required_input = "a query with a retrieved document"
     answer_format: type[EvaluationAnswer] = RetrievalEvaluationAnswer
     relevance_grades: Sequence[str] = ("non-relevant", "somewhat relevant", "highly relevant")
 
@@ -155,9 +156,7 @@ class RetrievalEvaluatorFactory:
             llm_provider_instance = get_llm_provider(llm_provider, **provider_kwargs)
         else:
             llm_provider_instance = llm_provider
-        if config is None:
-            config_class = cls.registry[evaluator_name].get_config_class()
-            config = config_class(**kwargs)
+        config = cls.registry[evaluator_name].get_config_class().build(config, kwargs)
         return cls.registry[evaluator_name].from_config(config, llm_provider_instance)
 
 

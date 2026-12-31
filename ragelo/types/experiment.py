@@ -184,6 +184,11 @@ class Experiment:
             query_id = query_obj.qid
         stored = self.queries.get(query_id)
         if stored is not None and not force:
+            if stored.query != query_obj.query:
+                logger.warning(
+                    f"There is already a query {query_id} with a different text. The new text is ignored. "
+                    "Use force=True to replace the old query. This also removes its documents, answers and evaluations."
+                )
             return query_id
         if stored is not None:
             accumulated = len(stored.retrieved_docs) + len(stored.answers) + len(stored.pairwise_games)

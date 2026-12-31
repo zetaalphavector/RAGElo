@@ -1,15 +1,19 @@
 import asyncio
 import csv
+import logging
 import threading
 import warnings
 from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
+from functools import lru_cache
 from textwrap import dedent
 from typing import Any
 
-from jinja2 import Environment, Template, nodes
+from jinja2 import Environment, Template, Undefined, nodes
 from tqdm import TqdmExperimentalWarning
 from tqdm.auto import tqdm
 from tqdm.rich import tqdm_rich
+
+logger = logging.getLogger(__name__)
 
 RAGELO_LOOP = asyncio.new_event_loop()
 _LOOP_THREAD = threading.Thread(target=RAGELO_LOOP.run_forever, daemon=True)
@@ -71,9 +75,23 @@ def describe_exception(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+@lru_cache(maxsize=1024)
+def warn_once(message: str) -> None:
+    """Logs a warning, unless it is one of the last 1024."""
+    logger.warning(message)
+
+
+class ReportedUndefined(Undefined):
+    """Logs a warning when a prompt is rendered with a missing value."""
+
+    def __str__(self) -> str:
+        warn_once(f"A prompt uses `{self._undefined_name}`, but at least one item does not have it. It is left empty.")
+        return super().__str__()
+
+
 def string_to_template(src: str) -> Template:
     clean_str = dedent(src).strip()
-    template = Template(clean_str)
+    template = Template(clean_str, undefined=ReportedUndefined)
     template._ragelo_source = src  # type: ignore
     return template
 
