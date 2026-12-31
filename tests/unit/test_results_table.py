@@ -159,6 +159,17 @@ def test_a_reopened_experiment_has_the_same_table_and_tournaments(tmp_path):
     assert reopened.elo_tournaments == [TOURNAMENT]
 
 
+def test_evaluations_in_another_file_are_loaded_or_reported(tmp_path, caplog):
+    path, results = tmp_path / "table.json", tmp_path / "elsewhere" / "evaluations.jsonl"
+    experiment = _build_experiment(save_path=path, evaluations_cache_path=results)
+    experiment.save()
+
+    assert Experiment.load("table", path, results).get_results() == experiment.get_results() != []
+    assert "without evaluations" not in caplog.text
+    assert Experiment.load("table", path).get_results() == []
+    assert "without evaluations" in caplog.text
+
+
 def test_named_evaluators_of_the_same_type_keep_their_own_evaluations(tmp_path, llm_provider_mock_retrieval):
     path = tmp_path / "names.json"
     experiment = Experiment("names", save_path=path)

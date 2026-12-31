@@ -116,6 +116,11 @@ class Experiment:
             self.save_path.touch()
             if self.save_path.stat().st_size > 0:
                 self._load_from_cache(self.save_path)
+                if not self.evaluations_cache_path.is_file():
+                    logger.warning(
+                        f"The experiment was opened without evaluations, because {self.evaluations_cache_path} does not "
+                        "exist. If they are in another file, pass its path as evaluations_cache_path."
+                    )
             self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
             self.evaluations_cache_path.touch()
         else:
@@ -282,6 +287,8 @@ class Experiment:
         Raises:
             RuntimeError: At the end, if some calls failed.
         """
+        if n_threads < 1:
+            raise ValueError("n_threads must be 1 or more")
         semaphore = asyncio.Semaphore(n_threads)
 
         async def fetch(query: Query, name: str, retriever: Retriever):
@@ -1185,8 +1192,14 @@ class Experiment:
         return self.queries.keys()
 
     @classmethod
-    def load(cls, experiment_name: str, path: str | Path) -> Self:
+    def load(cls, experiment_name: str, path: str | Path, evaluations_cache_path: str | Path | None = None) -> Self:
         """Opens a saved experiment.
+
+        Args:
+            experiment_name: The name of the experiment.
+            path: The JSON file with the queries, documents and answers.
+            evaluations_cache_path: The JSON Lines file with the evaluations. Defaults to
+                `<experiment_name>_results.jsonl`, in the same folder as `path`.
 
         Raises:
             FileNotFoundError: If the file does not exist.
@@ -1194,4 +1207,4 @@ class Experiment:
         """
         if not Path(path).is_file():
             raise FileNotFoundError(f"There is no experiment in {path}.")
-        return cls(experiment_name=experiment_name, save_path=path)
+        return cls(experiment_name=experiment_name, save_path=path, evaluations_cache_path=evaluations_cache_path)

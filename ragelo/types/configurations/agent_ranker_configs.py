@@ -18,6 +18,7 @@ class EloAgentRankerConfig(AgentRankerConfig):
     initial_score: int = Field(default=1000, description="The initial score for each agent")
     tournaments: int = Field(
         default=10,
+        ge=1,
         description="How many times the ranker replays the games, each time in a different order. The rating of an agent "
         "is the mean.",
     )

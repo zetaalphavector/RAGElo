@@ -70,7 +70,6 @@ class CLIEvaluatorConfig(BaseCLIConfig):
 
 
 class CLIDomainExpertEvaluatorConfig(CLIEvaluatorConfig, DomainExpertEvaluatorConfig):
-    expert_in: str = " "
     user_prompt: Template | None = None
 
 
@@ -88,7 +87,6 @@ class CLIPairwiseDomainExpertEvaluatorConfig(CLIEvaluatorConfig, PairwiseDomainE
         description="Evaluate the documents with the `reasoner` evaluator first, and add the results to the "
         "prompts of the games.",
     )
-    expert_in: str = " "
 
 
 class CLIPairwiseEvaluatorConfig(CLIEvaluatorConfig, PairwiseEvaluatorConfig):
@@ -132,7 +130,7 @@ class CLIBenchmarkConfig(BenchmarkDatasetConfig):
         description="The directory where the judgments are cached. Defaults to benchmarks/results/<dataset>.",
     )
     tag: str = Field(default="", description="Suffix of the experiment names, to evaluate again beside an old cache.")
-    n_threads: int = Field(default=16, description="The number of parallel LLM calls to use for the evaluation.")
+    n_threads: int = Field(default=16, ge=1, description="The number of parallel LLM calls to use for the evaluation.")
 
 
 class CLITrecRag24AnswersBenchmarkConfig(CLIBenchmarkConfig, TrecRag24AnswersDatasetConfig):

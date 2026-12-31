@@ -16,6 +16,7 @@ from ragelo.types.configurations import (
     OpenAIConfiguration,
     PairwiseEvaluatorConfig,
     RubricGeneratorConfig,
+    RubricPointwiseEvaluatorConfig,
 )
 from ragelo.types.evaluables import AgentAnswer
 from ragelo.types.query import Query
@@ -91,6 +92,30 @@ def test_the_ranker_reports_that_all_games_failed(one_agent, llm_provider_mock):
 def test_the_ranker_rejects_options_of_the_judge(option):
     with pytest.raises(TypeError, match=option):
         get_agent_ranker("elo", **{option: 1})
+
+
+@pytest.mark.parametrize(
+    ("build", "name"),
+    [
+        (lambda: PairwiseEvaluatorConfig(n_threads=0), "n_threads"),
+        (lambda: EloAgentRankerConfig(tournaments=0), "tournaments"),
+        (lambda: RubricPointwiseEvaluatorConfig(max_score=0), "max_score"),
+        (lambda: RubricPointwiseEvaluatorConfig(evidence_recall_weight=-1), "evidence_recall_weight"),
+        (lambda: Criterion(criterion_name="year", short_question="Is there a year?", weight=-1), "weight"),
+        (lambda: Experiment("x", save_on_disk=False).run_retrievers({}, top_k=1, n_threads=0), "n_threads"),
+    ],
+)
+def test_an_impossible_number_raises(build, name):
+    with pytest.raises(ValueError, match=name):
+        build()
+
+
+def test_the_methods_for_queries_and_experiments_name_each_other(one_agent, llm_provider_mock):
+    evaluator = get_answer_evaluator("custom_prompt", llm_provider_mock)
+    with pytest.raises(TypeError, match="use evaluate_all_evaluables"):
+        evaluator.evaluate_experiment(one_agent["q0"])
+    with pytest.raises(TypeError, match="use evaluate_experiment"):
+        evaluator.evaluate_all_evaluables(one_agent)
 
 
 @pytest.mark.parametrize("agent", [None, "agent1"])

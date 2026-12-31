@@ -7,7 +7,7 @@ import logging
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, get_type_hints
+from typing import Any, Generic, TypeVar, get_type_hints
 
 from jinja2 import Template
 from pydantic import BaseModel
@@ -17,13 +17,11 @@ from ragelo.presenters import render_failed_evaluations
 from ragelo.types.answer_formats import EvaluationAnswer
 from ragelo.types.configurations import BaseEvaluatorConfig
 from ragelo.types.evaluables import Evaluable
+from ragelo.types.experiment import Experiment
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType, LLMUsage
 from ragelo.types.query import Query
 from ragelo.types.results import EvaluatorResult
 from ragelo.utils import call_async_fn, describe_exception, get_pbar, string_to_template, with_guidelines
-
-if TYPE_CHECKING:
-    from ragelo.types.experiment import Experiment
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +119,8 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     async def __evaluate_experiment(
         self, experiment: Experiment, n_threads: int | None
     ) -> tuple[list[EvaluatorResult], int]:
+        if not isinstance(experiment, Experiment):
+            raise TypeError("evaluate_experiment needs an Experiment. For one Query, use evaluate_all_evaluables.")
         await self._prepare_experiment(experiment)
         pairs = [(query, evaluable) for query in experiment for evaluable in self._prepare_evaluables(query)]
         experiment.save()
@@ -133,6 +133,8 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         return await self.__evaluate_pairs(pairs, store, n_threads)
 
     async def __evaluate_query(self, query: Query, n_threads: int | None) -> tuple[list[EvaluatorResult], int]:
+        if not isinstance(query, Query):
+            raise TypeError("evaluate_all_evaluables needs a Query. For an Experiment, use evaluate_experiment.")
         await self._prepare_query(query)
         pairs = [(query, evaluable) for evaluable in self._prepare_evaluables(query)]
 

@@ -65,6 +65,7 @@ class BaseConfig(OutputConfig):
     )
     n_threads: int = Field(
         default=1,
+        ge=1,
         description="The number of parallel LLM calls to use for the evaluation.",
     )
 

@@ -154,10 +154,10 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, ContextConfigMixin, BaseAnswe
         "retrieved documents.",
     )
     evidence_recall_weight: float = Field(
-        default=1.0, description="Weight for the evidence recall criterion in the final score."
+        default=1.0, ge=0, description="Weight for the evidence recall criterion in the final score."
     )
     citation_quality_weight: float = Field(
-        default=1.0, description="Weight for the citation quality criterion in the final score."
+        default=1.0, ge=0, description="Weight for the citation quality criterion in the final score."
     )
 
 
@@ -199,6 +199,7 @@ class RubricPointwiseEvaluatorConfig(RubricEvaluatorConfigBase):
     )
     max_score: int = Field(
         default=5,
+        ge=1,
         description="The maximum score for graduated scoring. Only used when graduated_scoring is True.",
     )
 

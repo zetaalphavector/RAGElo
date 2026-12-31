@@ -275,6 +275,16 @@ def test_the_expert_pairwise_command_uses_the_expert_prompt(mock_llm_provider_fa
     assert all("domain expert in Healthcare" in prompt for prompt in system_prompts)
 
 
+@pytest.mark.parametrize(
+    "command", [("answer-evaluator", "expert-pairwise"), ("retrieval-evaluator", "domain-expert")]
+)
+def test_the_expert_commands_need_a_field(command):
+    cli = typer.main.get_command(app)
+    for name in command:
+        cli = cli.commands[name]  # type: ignore[attr-defined]
+    assert [param.name for param in cli.params if param.required] == ["expert_in"]
+
+
 def test_run_expert_pairwise_cli(mock_llm_provider_factory):
     experiment_name = "cli-expert-pairwise"
     output_file = Path("tests/data/cli-expert-pairwise.json")

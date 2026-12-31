@@ -34,7 +34,7 @@ def config_parameters(config_class: type[BaseConfig]) -> list[inspect.Parameter]
             default: Any = ArgumentInfo(default=field.default, help=field.description)
         else:
             default = OptionInfo(
-                default=field.default,
+                default=... if field.is_required() else field.default,
                 default_factory=field.default_factory,  # type: ignore[arg-type]
                 help=field.description,
             )

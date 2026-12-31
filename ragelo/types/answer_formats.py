@@ -245,6 +245,13 @@ class Criterion(BaseModel):
         "Higher values give more weight in the final score. If not provided, all criteria are weighted equally.",
     )
 
+    @field_validator("weight")
+    @classmethod
+    def reject_negative_weight(cls, weight: float | None) -> float | None:
+        if weight is not None and weight < 0:
+            raise ValueError("The weight of a criterion cannot be negative")
+        return weight
+
     @property
     def effective_weight(self) -> float:
         return 1.0 if self.weight is None else self.weight
