@@ -508,6 +508,18 @@ class RubricPointwiseAnswerFormat(EvaluationAnswer):
         weighted = sum(float(c.fulfillment) * c.criterion.effective_weight for c in self.criteria)
         return weighted / total_weight
 
+    @property
+    def score(self) -> float:
+        """The weighted average of the criteria."""
+        return self.average_score
+
+    @property
+    def reasoning(self) -> str:
+        """The score and the reasoning of each criterion, one per line."""
+        return "\n".join(
+            f"{c.criterion.criterion_name} ({float(c.fulfillment):g}): {c.reasoning}" for c in self.criteria
+        )
+
 
 class RubricSchema(BaseModel):
     criteria: list[Criterion] = Field(description="The criteria to be used to evaluate the quality of the responses.")

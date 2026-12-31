@@ -6,6 +6,7 @@ from ragelo import Experiment, get_retrieval_evaluator
 from ragelo.types.answer_formats import (
     Criterion,
     CriterionEvaluationPointwise,
+    EvaluationAnswer,
     PairwiseEvaluationAnswer,
     RetrievalEvaluationAnswer,
     RubricPointwiseAnswerFormat,
@@ -96,10 +97,24 @@ def test_each_evaluation_is_one_row():
     assert all(row.keys() == document.keys() for row in rows)
     assert all((row["qid"], row["query"]) == ("q0", "What is the capital of Brazil?") for row in rows)
     assert (document["did"], document["score"], document["agent"]) == ("d0", 2, None)
-    assert (alpha["agent"], alpha["average_score"], alpha["exception"]) == ("alpha", 1.0, None)
-    assert (zeta["agent"], zeta["average_score"], zeta["exception"]) == ("zeta", None, "Timeout")
-    assert (game["agent_a"], game["agent_b"], game["winning_agent"]) == ("alpha", "zeta", "zeta")
+    assert (alpha["agent"], alpha["score"], alpha["average_score"], alpha["exception"]) == ("alpha", 1.0, 1.0, None)
+    assert (zeta["agent"], zeta["score"], zeta["exception"]) == ("zeta", None, "Timeout")
+    assert (game["agent_a"], game["agent_b"], game["winning_agent"], game["score"]) == ("alpha", "zeta", "zeta", None)
     assert not any(isinstance(value, (list, dict)) for row in rows for value in row.values())
+
+
+def test_a_result_shows_its_score_or_its_fields():
+    query = _build_experiment(save_on_disk=False)["q0"]
+    result = query.answers["alpha"].evaluations["rubric_pointwise"]
+    assert result.score == result.answer.average_score == 1.0
+    assert result.strigify_answer() == "Score: 1.0\nReasoning: year (1): Yes"
+
+    class Tone(EvaluationAnswer):
+        tone: str
+
+    custom = AnswerEvaluatorResult(qid="q0", agent="alpha", evaluator_name="custom_prompt", answer=Tone(tone="polite"))
+    assert custom.score is None
+    assert '"tone": "polite"' in custom.strigify_answer()
 
 
 def test_the_csv_file_contains_the_same_rows(tmp_path):

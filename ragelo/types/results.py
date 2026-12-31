@@ -90,13 +90,26 @@ class EvaluatorResult(BaseModel):
         """
         columns = ("qid", "evaluator_name", "did", "agent", "agent_a", "agent_b", "winning_agent", "exception")
         answer = self.answer.model_dump(exclude={"answer_format"}, exclude_none=True) if self.answer else {}
+        fields = {"score": self.score, **answer}
         return {
             **{name: getattr(self, name, None) for name in columns},
-            **{name: value for name, value in answer.items() if not isinstance(value, (dict, list))},
+            **{name: value for name, value in fields.items() if not isinstance(value, (dict, list))},
         }
 
+    @property
+    def score(self) -> float | int | None:
+        return getattr(self.answer, "score", None)
+
+    @property
+    def reasoning(self) -> str | None:
+        return getattr(self.answer, "reasoning", None)
+
     def strigify_answer(self) -> str:
-        return self.model_dump_json(indent=4)
+        if self.answer is None:
+            return self.exception or "No answer available"
+        if self.score is None or self.reasoning is None:
+            return self.answer.model_dump_json(indent=4, exclude={"answer_format"})
+        return f"Score: {self.score}\nReasoning: {self.reasoning}"
 
 
 class RetrievalEvaluatorResult(EvaluatorResult):
@@ -107,23 +120,6 @@ class RetrievalEvaluatorResult(EvaluatorResult):
         RDNAMEvaluationAnswer,
     )
 
-    @property
-    def score(self) -> float | int | None:
-        if self.answer and hasattr(self.answer, "score"):
-            return self.answer.score  # type: ignore
-        return None
-
-    @property
-    def reasoning(self) -> str | None:
-        if self.answer and hasattr(self.answer, "reasoning"):
-            return self.answer.reasoning  # type: ignore
-        return None
-
-    def strigify_answer(self) -> str:
-        if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return self.exception or "No answer available"
-
 
 class AnswerEvaluatorResult(EvaluatorResult):
     agent: SkipJsonSchema[str] = Field(description="The agent that provided the answer.")
@@ -131,23 +127,6 @@ class AnswerEvaluatorResult(EvaluatorResult):
         RubricPointwiseAnswerFormat,
         AnswerEvaluationAnswer,
     )
-
-    @property
-    def score(self) -> int | None:
-        if self.answer and hasattr(self.answer, "score"):
-            return self.answer.score  # type: ignore
-        return None
-
-    @property
-    def reasoning(self) -> str | None:
-        if self.answer and hasattr(self.answer, "reasoning"):
-            return self.answer.reasoning  # type: ignore
-        return None
-
-    def strigify_answer(self) -> str:
-        if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return self.exception or "No answer available"
 
 
 class PairwiseGameEvaluatorResult(EvaluatorResult):
@@ -203,7 +182,7 @@ Comparison Reasoning: {self.answer.comparison_reasoning}
 Winner: {self.winning_agent or "tie"}"""
         if isinstance(self.answer, RubricAnswerFormat):
             return f"Winner: {self.winning_agent or 'tie'}"
-        return self.exception or "No answer available"
+        return super().strigify_answer()
 
     @computed_field
     @property
