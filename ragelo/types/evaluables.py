@@ -91,7 +91,7 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
     def add_retrieved_by(self, agent: str, score: float | None = None, force: bool = False):
         """Adds the score of an agent that retrieved the document."""
         if force or agent not in self.retrieved_by:
-            self.retrieved_by[agent] = 1.0 if score is None else score
+            self.retrieved_by[agent] = 1.0 if score is None else float(score)
 
     def __str__(self) -> str:
         if len(self.text) > 100:

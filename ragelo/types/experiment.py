@@ -6,8 +6,8 @@ import json
 import logging
 import re
 import warnings
-from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from statistics import fmean
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -15,11 +15,9 @@ from urllib.parse import quote
 
 from ragelo.measures import (
     UNADDRESSED_DOC_PREFIX,
-    calc_aggregate,
     calc_per_query,
     is_coverage_measure,
     make_qrel,
-    make_run,
     paired_permutation_pvalue,
     parse_measure,
 )
@@ -34,7 +32,7 @@ from ragelo.types.results import (
     RetrievalComparisonResult,
     get_game_id,
 )
-from ragelo.utils import call_async_fn, get_pbar, read_csv, warn_once
+from ragelo.utils import call_async_fn, get_pbar, read_csv, to_json_value, warn_once
 
 if TYPE_CHECKING:
     from ir_measures import Qrel
@@ -122,19 +120,20 @@ class Experiment:
             if not self.evaluations_cache_path:
                 self.evaluations_cache_path = self.__get_results_path(self.save_path)
             self.save_path.parent.mkdir(parents=True, exist_ok=True)
-            self.save_path.touch()
-            if self.save_path.stat().st_size > 0:
-                self._load_from_cache(self.save_path)
-                if not self.evaluations_cache_path.is_file():
-                    logger.warning(
-                        f"The experiment was opened without evaluations, because {self.evaluations_cache_path} does not "
-                        "exist. If they are in another file, pass its path as evaluations_cache_path. Before version 0.8.0, "
-                        f"the name of the file was {self.experiment_name}_results.jsonl."
-                    )
             self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.evaluations_cache_path.touch()
+            if not self.save_path.exists():
+                self.evaluations_cache_path.touch()
         else:
-            logger.info("No save path provided. Will not save the experiment to disk.")
+            logger.info("The experiment is not saved to disk, because `save_on_disk` is False.")
+        if self.save_path and self.save_path.is_file() and self.save_path.stat().st_size > 0:
+            self.evaluations_cache_path = self.evaluations_cache_path or self.__get_results_path(self.save_path)
+            self._load_from_cache(self.save_path)
+            if not self.evaluations_cache_path.is_file():
+                logger.warning(
+                    f"The experiment was opened without evaluations, because {self.evaluations_cache_path} does not "
+                    "exist. If they are in another file, pass its path as evaluations_cache_path. Before version 0.8.0, "
+                    f"the name of the file was {self.experiment_name}_results.jsonl."
+                )
 
         if queries_csv_path:
             self.add_queries_from_csv(queries_csv_path, query_id_col, query_text_col)
@@ -337,13 +336,13 @@ class Experiment:
             ) from error
 
     def __add_run(self, query: Query, agent: str, docs: list[RetrievedDocument]) -> None:
+        texts = {did: document.text for did, document in query.retrieved_docs.items()}
         for doc in docs:
-            pooled = query.retrieved_docs.get(doc.did)
-            if pooled is not None and pooled.text != doc.text:
+            if texts.setdefault(doc.did, doc.text) != doc.text:
                 raise ValueError(
-                    f"Retriever {agent} returned document {doc.did} for query {query.qid} with text that "
-                    "differs from the pooled copy. Retrievers searching different corpora must namespace "
-                    "their document IDs."
+                    f"Retriever {agent} returned document {doc.did} for query {query.qid}, but this id already has "
+                    "another text. Each text needs its own id. For retrievers with different documents, use "
+                    "NamespacedRetriever."
                 )
         ranks = [1 / position for position in range(1, len(docs) + 1)]
         scores = [rank if doc.score is None else doc.score for doc, rank in zip(docs, ranks)]
@@ -486,9 +485,11 @@ class Experiment:
         """
 
         measures = {str(metric): parse_measure(metric) for metric in metrics}
-        results = self.__score_runs(
-            calc_aggregate, self.get_runs(), measures, relevance_threshold, retrieval_evaluator_name
-        )
+        scores = self.__score_runs(self.get_runs(), measures, relevance_threshold, retrieval_evaluator_name)
+        results = {
+            agent: {name: fmean(values.values()) for name, values in metrics.items()}
+            for agent, metrics in scores.items()
+        }
         render_retrieval_summary(results, list(measures), relevance_threshold, self.rich_print)
         return results
 
@@ -523,7 +524,7 @@ class Experiment:
             raise ValueError(f"No retrieved documents for {', '.join(unknown)}. Agents with runs: {known}")
 
         measures = {str(metric): parse_measure(metric) for metric in metrics}
-        scores = self.__score_runs(calc_per_query, runs, measures, relevance_threshold, retrieval_evaluator_name)
+        scores = self.__score_runs(runs, measures, relevance_threshold, retrieval_evaluator_name)
         comparisons: dict[str, MetricComparison] = {}
         for name in measures:
             scores_a, scores_b = scores[agent_a][name], scores[agent_b][name]
@@ -540,31 +541,30 @@ class Experiment:
 
     def __score_runs(
         self,
-        calculate: Callable[..., dict[str, Any]],
         runs: dict[str, dict[str, dict[str, float]]],
         measures: dict[str, Measure],
         relevance_threshold: int,
         retrieval_evaluator_name: str | None,
-    ) -> dict[str, dict[str, Any]]:
-        """Returns what `calculate` returns for each agent and metric.
+    ) -> dict[str, dict[str, dict[str, float]]]:
+        """Returns the score of each query, by agent and metric.
 
         Raises:
             ValueError: If no document has a score.
         """
         coverage_measures = [measure for measure in measures.values() if is_coverage_measure(measure)]
         flat_measures = [measure for measure in measures.values() if not is_coverage_measure(measure)]
-        scores: dict[str, dict[str, Any]] = {agent: {} for agent in runs}
+        scores: dict[str, dict[str, dict[str, float]]] = {agent: {} for agent in runs}
         if flat_measures:
             qrels = self.get_qrels(relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name)
             qrels = {qid: labels for qid, labels in qrels.items() if labels}
             self.__check_scores(qrels, "relevance", retrieval_evaluator_name)
             for agent, run in runs.items():
-                scores[agent] |= calculate(flat_measures, qrels, run)
+                scores[agent] |= calc_per_query(flat_measures, qrels, run)
         if coverage_measures:
             rubric_qrels = self.get_rubric_qrels(retrieval_evaluator_name)
             self.__check_scores(rubric_qrels, "subtopics", retrieval_evaluator_name)
             for agent, run in runs.items():
-                scores[agent] |= calculate(coverage_measures, rubric_qrels, make_run(run))
+                scores[agent] |= calc_per_query(coverage_measures, rubric_qrels, run)
         return {
             agent: {name: values[str(measure)] for name, measure in measures.items()}
             for agent, values in scores.items()
@@ -604,6 +604,7 @@ class Experiment:
             }
             if not covered:
                 continue
+            query._warn_about_missing_labels(len(covered), evaluator_name)
             qrels += [make_qrel(qid, did, 1, subtopic=name) for did, names in covered.items() for name in names]
             missed = {criterion.criterion_name for criterion in query.rubric}.difference(*covered.values())
             qrels += [make_qrel(qid, f"{UNADDRESSED_DOC_PREFIX}{name}", 1, subtopic=name) for name in sorted(missed)]
@@ -819,7 +820,7 @@ class Experiment:
         output_dict["experiment_name"] = self.experiment_name
         output_dict["elo_tournaments"] = [tournament.model_dump() for tournament in self.elo_tournaments]
 
-        self.__write_file(output_path, [json.dumps(output_dict, indent=4, ensure_ascii=False)])
+        self.__write_file(output_path, [json.dumps(output_dict, indent=4, ensure_ascii=False, default=to_json_value)])
 
     @staticmethod
     def __get_results_path(path: Path) -> Path:
@@ -856,7 +857,7 @@ class Experiment:
                 result["game_id"] = get_game_id(result["agent_a"], result["agent_b"])
             return any(result.get(field) == value for field, value in replaced.get(result.get("qid"), ()))
 
-        if self.save_on_disk and self.evaluations_cache_path:
+        if self.save_on_disk and self.evaluations_cache_path and self.evaluations_cache_path.is_file():
             with self.evaluations_cache_path.open(encoding="utf-8") as f:
                 kept = [line for line in f if not is_replaced(line)]
             self.__write_file(self.evaluations_cache_path, kept)
@@ -920,7 +921,8 @@ class Experiment:
     ):
         """Adds the retrieved documents in a CSV file.
 
-        The other columns of the file are added as metadata.
+        The other columns of the file are added as metadata. If a document has several rows, its text and its metadata
+        come from the first one.
 
         Args:
             file_path: The CSV file.
@@ -929,11 +931,9 @@ class Experiment:
             document_text_col: The column of the document text.
             agent_col: The column of the agent name. If it is None, or if the file does not have this column, the
                 documents are added without an agent. The order of the rows is the ranking of the agent.
-            exist_ok: Whether to skip the warning about a document that is already there with a different text.
-            force: Whether to replace documents that are already there with a different text or metadata.
+            exist_ok: Whether to skip the warning about a document that is already there with other values.
+            force: Whether to replace the documents and the rankings that are already there.
         """
-        documents_read = 0
-        warned_queries = set()
         rows = read_csv(
             file_path,
             optional=("agent",),
@@ -942,25 +942,47 @@ class Experiment:
             text=document_text_col,
             agent=agent_col or (),
         )
+        documents: dict[tuple[str, str], Document] = {}
+        rankings: dict[tuple[str, str], list[str]] = defaultdict(list)
+        unknown_queries = set()
         for row, metadata in rows:
-            qid, did, agent = row["qid"], row["did"], row["agent"]
+            qid, did, text = row["qid"], row["did"], row["text"]
             if qid not in self.queries:
-                if qid not in warned_queries:
-                    warned_queries.add(qid)
-                    logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
+                unknown_queries.add(qid)
                 continue
-            documents_read += did not in self.queries[qid].retrieved_docs
-            doc = Document(qid=qid, did=did, text=row["text"])
-            doc.add_metadata(metadata)
-            self.add_retrieved_doc(doc, agent=agent, force=force, exist_ok=exist_ok, should_save=False)
-        logger.info(f"Loaded {documents_read} new documents from {file_path}")
+            document = documents.setdefault((qid, did), Document(qid=qid, did=did, text=text, metadata=metadata))
+            if document.text != text:
+                logger.warning(
+                    f"Document {did} of query {qid} has several texts in {file_path}. The first one is used."
+                )
+            if row["agent"]:
+                rankings[qid, row["agent"]].append(did)
+        if unknown_queries:
+            logger.warning(f"Skipped {len(unknown_queries)} unknown queries: {', '.join(sorted(unknown_queries))}")
+        n_new = sum(did not in self.queries[qid].retrieved_docs for qid, did in documents)
+        for document in documents.values():
+            self.add_retrieved_doc(document, force=force, exist_ok=exist_ok, should_save=False)
+        changed_agents = {
+            agent for (qid, agent), dids in rankings.items() if not self.queries[qid].add_ranking(agent, dids, force)
+        }
+        self.__warn_about_rankings(changed_agents, file_path)
+        logger.info(f"Loaded {n_new} new documents from {file_path}")
         self.save()
+
+    @staticmethod
+    def __warn_about_rankings(agents: Collection[str], file_path: str) -> None:
+        if agents:
+            logger.warning(
+                f"The rankings of {', '.join(sorted(agents))} in {file_path} are different from the saved ones. The saved "
+                "ones are used. Use force=True to replace them."
+            )
 
     def add_retrieved_docs_from_runfile(
         self,
         run_file_path: str,
         corpus: dict[str, Document] | dict[str, str],
         top_k: int = 1000,
+        force: bool = False,
     ):
         """Adds the retrieved documents in a TREC run file.
 
@@ -971,28 +993,42 @@ class Experiment:
             run_file_path: The run file. The best documents of each query must come first.
             corpus: The documents, or their texts, by document id.
             top_k: The maximum number of documents for each query and agent.
+            force: Whether to replace the documents and the rankings that are already there.
         """
-        added: Counter[tuple[str, str]] = Counter()
+        rankings: dict[tuple[str, str], dict[str, float]] = defaultdict(dict)
         missing_docs = set()
         unknown_queries = set()
-        with open(run_file_path, "r", encoding="utf-8") as f:
-            for line in f:
-                qid, _, did, _, score, agent = line.split()
+        with open(run_file_path, encoding="utf-8") as f:
+            for number, line in enumerate(f, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    qid, _, did, _, score, agent = line.split()
+                except ValueError as error:
+                    raise ValueError(
+                        f"Line {number} of {run_file_path} does not have 6 values: {line.strip()}"
+                    ) from error
                 if qid not in self.queries:
                     unknown_queries.add(qid)
                 elif did not in corpus:
                     missing_docs.add(did)
-                elif added[qid, agent] < top_k:
-                    source = corpus[did]
-                    text, metadata = (source.text, source.metadata) if isinstance(source, Document) else (source, None)
-                    doc = Document(qid=qid, did=did, text=text, metadata=metadata)
-                    self.add_retrieved_doc(doc, score=float(score), agent=agent, should_save=False)
-                    added[qid, agent] += 1
+                elif len(rankings[qid, agent]) < top_k:
+                    rankings[qid, agent].setdefault(did, float(score))
+        changed_agents = set()
+        for (qid, agent), scores in rankings.items():
+            for did in scores:
+                source = corpus[did]
+                text, metadata = (source.text, source.metadata) if isinstance(source, Document) else (source, None)
+                document = Document(qid=qid, did=did, text=text, metadata=metadata)
+                self.add_retrieved_doc(document, force=force, should_save=False)
+            if not self.queries[qid].add_ranking(agent, scores, force):
+                changed_agents.add(agent)
+        self.__warn_about_rankings(changed_agents, run_file_path)
         if unknown_queries:
             logger.warning(f"Skipped {len(unknown_queries)} unknown queries: {', '.join(sorted(unknown_queries))}")
         if missing_docs:
             logger.warning(f"Skipped {len(missing_docs)} documents that are not in the corpus")
-        if added:
+        if rankings:
             self.save()
 
     def add_agent_answers_from_csv(

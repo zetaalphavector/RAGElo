@@ -40,7 +40,7 @@ flowchart TB
         flat["get_qrels<br/>qid → did → relevance"]
         subtopic["get_rubric_qrels<br/>Qrel with iteration = subtopic"]
         runs["get_runs<br/>agent → qid → did → score"]
-        agg["evaluate_retrieval<br/>is_coverage_measure routes each metric<br/>ir_measures.calc_aggregate"]
+        agg["evaluate_retrieval<br/>is_coverage_measure routes each metric<br/>calc_per_query"]
         cmp["compare_retrieval<br/>paired per-query deltas<br/>sign-flip permutation p-value"]
         flat --> agg
         subtopic --> agg
@@ -89,6 +89,9 @@ without its documents, and saves after each call.
 
 - An interrupted run continues where it stopped.
 - If the scores of a system do not go from high to low, they are ignored. The order of its documents is the ranking.
+- If two documents of a system have the same score, the second one gets a slightly lower score. This keeps their order.
+- If a file with other rankings is loaded again, the saved rankings are used, and a warning is logged. `force=True`
+  replaces them.
 - After you add another system, only its new documents are evaluated.
 - One evaluation of a document counts for all the systems that found it.
 
@@ -182,5 +185,11 @@ nothing for such a query, the query counts as 0. `evaluate_retrieval` does the s
 
 ## Known limits
 
+- **Custom answer formats:** if an experiment is reopened, an answer has all its fields but not its class. Its own
+  `relevance()` and `subtopics()` are lost. In the table of `get_results()`, a format with the fields `qid` and
+  `answer_qid` loses one of the two columns.
+- **Queries without ids:** they are added again each time. A warning asks for ids.
+- **Forked processes:** the sync methods hang in a process made with `os.fork()`. The async methods work.
+- **Two rubric evaluators at the same time:** a rubric can be generated twice. Both evaluators use the first one.
 - **Reference answers:** the built-in prompts do not contain `Query.reference_answer`. To show a reference answer to the
   judge, write your own prompt with `{{ query.reference_answer }}`.

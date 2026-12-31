@@ -102,21 +102,10 @@ def make_run(run: dict[str, dict[str, float]]) -> list[ScoredDoc]:
     ]
 
 
-def calc_aggregate(
-    measures: list[Measure],
-    qrels: dict[str, dict[str, float]] | list[Qrel],
-    run: dict[str, dict[str, float]] | list[ScoredDoc],
-) -> dict[str, float]:
-    """Returns the mean of each measure."""
-    if not _IR_MEASURES_AVAILABLE:
-        raise ImportError(_IMPORT_ERROR)
-    return {str(measure): value for measure, value in ir_measures.calc_aggregate(measures, qrels, run).items()}
-
-
 def calc_per_query(
     measures: list[Measure],
     qrels: dict[str, dict[str, float]] | list[Qrel],
-    run: dict[str, dict[str, float]] | list[ScoredDoc],
+    run: dict[str, dict[str, float]],
 ) -> dict[str, dict[str, float]]:
     """Returns the score of each query in the qrels, by measure.
 
@@ -124,11 +113,18 @@ def calc_per_query(
     """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
-    qids = sorted(qrels if isinstance(qrels, dict) else {qrel.query_id for qrel in qrels})
-    scores = {str(measure): dict.fromkeys(qids, 0.0) for measure in measures}
-    for metric in ir_measures.iter_calc(measures, qrels, run):
-        if metric.query_id in qids:
-            scores[str(metric.measure)][metric.query_id] = metric.value
+    if isinstance(qrels, dict):
+        qrels = [make_qrel(qid, did, int(label)) for qid, labels in qrels.items() for did, label in labels.items()]
+    # ERR needs query ids that are numbers.
+    numbers = {qid: str(number) for number, qid in enumerate(sorted({qrel.query_id for qrel in qrels}))}
+    qids = {number: qid for qid, number in numbers.items()}
+    scores = {str(measure): dict.fromkeys(numbers, 0.0) for measure in measures}
+    for metric in ir_measures.iter_calc(
+        measures,
+        [qrel._replace(query_id=numbers[qrel.query_id]) for qrel in qrels],
+        [row._replace(query_id=numbers[row.query_id]) for row in make_run(run) if row.query_id in numbers],
+    ):
+        scores[str(metric.measure)][qids[metric.query_id]] = metric.value
     return scores
 
 

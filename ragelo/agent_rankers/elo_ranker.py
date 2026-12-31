@@ -58,15 +58,20 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         Raises:
             ValueError: If no game has an evaluation, or if several evaluators have games and none is chosen.
         """
-        self.evaluations = self._flatten_evaluations(experiment, self._find_evaluator_name(experiment))
-        self.__reset()
-        for _, agent_a, agent_b, winner in self.evaluations:
-            self.__count_game(agent_a, agent_b, winner)
+        self.__calculate_ratings(self._flatten_evaluations(experiment, self._find_evaluator_name(experiment)))
         if missing := {agent for query in experiment for agent in query.answers} - self.games_played.keys():
             logger.warning(
                 f"The ranking does not include agents without evaluated games: {', '.join(sorted(missing))}"
             )
+        result = self._build_tournament_result()
+        experiment.add_evaluation(None, result, should_print=self.config.show_results)
+        return result
 
+    def __calculate_ratings(self, evaluations: list[tuple[str, str, str, str]]) -> None:
+        self.evaluations = evaluations
+        self.__reset()
+        for _, agent_a, agent_b, winner in self.evaluations:
+            self.__count_game(agent_a, agent_b, winner)
         games = sorted(self.evaluations)
         generator = random.Random(self.config.seed)
         ratings: dict[str, list[float]] = {agent: [] for agent in self.games_played}
@@ -81,10 +86,6 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 ratings[agent].append(rating)
         self.agents_scores = {agent: float(np.mean(values)) for agent, values in ratings.items()}
         self.std_dev = {agent: float(np.std(values)) for agent, values in ratings.items()}
-
-        result = self._build_tournament_result()
-        experiment.add_evaluation(None, result, should_print=self.config.show_results)
-        return result
 
     def get_agents_ratings(self):
         return self.agents_scores
@@ -221,7 +222,8 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
     ) -> EloTournamentResult:
         """Estimates the rating of a new agent.
 
-        The agent plays up to 10 games, against up to 3 opponents.
+        The agent plays up to 10 games, against up to 3 opponents. If the ranker has no ratings yet, they are calculated
+        from the games in the experiment first.
 
         Args:
             experiment: The experiment with the answers of the other agents.
@@ -259,6 +261,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         queries = [query for query in experiment if agent_callable or new_agent in query.answers]
         if not queries:
             raise ValueError(f"The experiment has no answers from agent {new_agent}. Add them, or use agent_callable.")
+        stored_games = self._flatten_evaluations(experiment, answer_evaluator.name)
+        if stored_games and not self.agents_scores:
+            self.__calculate_ratings(stored_games)
         if new_agent not in self.agents_scores:
             self.add_new_agent(new_agent)
         opponents = {agent for query in queries for agent in query.answers} - {new_agent}
@@ -276,7 +281,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 total_tournaments=0,
             )
 
-        entropy = self._question_entropy_scores(self._flatten_evaluations(experiment, answer_evaluator.name))
+        entropy = self._question_entropy_scores(stored_games)
         games = self.__choose_games(queries, sorted(opponents), entropy, self.agents_scores[new_agent])
         if agent_callable:
             await self.__add_missing_answers(experiment, [query for query, _ in games], new_agent, agent_callable)

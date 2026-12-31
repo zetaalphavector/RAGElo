@@ -1,7 +1,9 @@
+import datetime
 import os
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
@@ -193,3 +195,73 @@ def test_different_questions_with_the_same_id_are_reported(tmp_path, caplog):
     )
 
     assert caplog.text.count("There is already a query q with different values") == 1
+
+
+def test_changed_metadata_of_a_document_is_reported(tmp_path, caplog):
+    path = tmp_path / "documents.csv"
+    for date in ("1990", "2020"):
+        path.write_text(f"qid,did,document,agent,date,rank\nq,x,text,a,{date},1\nq,x,text,b,{date},2\n")
+        build(tmp_path / "one.json").add_documents_from_csv(str(path), agent_col="agent")
+    assert caplog.text.count("document x with a different metadata") == 1
+
+
+def test_a_document_with_several_rows_is_evaluated_once(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    path = tmp_path / "documents.csv"
+    path.write_text("qid,did,document,agent,rank\nq,d,text,a,1\nq,d,text,b,2\nq,e,other,,3\n")
+
+    for _ in range(3):
+        experiment.add_documents_from_csv(str(path), agent_col="agent", force=True)
+        evaluate(experiment, llm_provider_mock)
+
+    assert llm_provider_mock.async_call_mocker.call_count == 2
+    assert experiment["q"].retrieval_systems == {"a", "b"}
+
+
+def test_a_saved_experiment_can_be_opened_without_saving(tmp_path, llm_provider_mock):
+    evaluate(build(tmp_path / "one.json"), llm_provider_mock)
+    files = {path: path.read_text() for path in tmp_path.iterdir()}
+
+    experiment = Experiment("saved", tmp_path / "one.json", save_on_disk=False)
+    assert count(experiment) == 1
+    experiment.add_query("Another question", query_id="other")
+    experiment.save()
+
+    assert {path: path.read_text() for path in tmp_path.iterdir()} == files
+
+
+def test_a_missing_results_file_is_reported_each_time(tmp_path, caplog):
+    build(tmp_path / "one.json")
+    Experiment("saved", tmp_path / "one.json")
+    assert "without evaluations" not in caplog.text
+    (tmp_path / "one_results.jsonl").unlink()
+
+    for _ in range(2):
+        experiment = Experiment("saved", tmp_path / "one.json")
+    experiment.add_agent_answer("a new answer", "a", "q", force=True)
+
+    assert caplog.text.count("without evaluations") == 2
+
+
+def test_values_that_json_does_not_have_are_saved(tmp_path):
+    experiment = build(tmp_path / "one.json")
+    metadata = {"year": np.int64(2020), "date": datetime.date(2020, 1, 2)}
+    experiment.add_query("When?", query_id="when", metadata=metadata)
+    experiment.add_retrieved_doc("text", "when", "d", score=np.float32(0.5), agent="a")
+
+    query = Experiment("saved", tmp_path / "one.json")["when"]
+
+    assert query.metadata == {"year": 2020, "date": "2020-01-02"}
+    assert query.retrieved_docs["d"].retrieved_by == {"a": 0.5}
+
+
+def test_an_edited_answer_is_used_in_the_games_after_reopening(tmp_path, llm_provider_mock):
+    evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+    evaluator.evaluate_experiment(build(tmp_path / "one.json"))
+    calls = llm_provider_mock.async_call_mocker.call_count
+
+    experiment = Experiment("saved", tmp_path / "one.json")
+    experiment["q"].answers["a"].text = "edited"
+    evaluator.evaluate_experiment(experiment)
+
+    assert llm_provider_mock.async_call_mocker.call_count == 2 * calls

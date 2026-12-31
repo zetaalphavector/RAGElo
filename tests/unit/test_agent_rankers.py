@@ -180,9 +180,22 @@ class TestEloRanker:
 
         assert result.games_played["new"] == 4
 
+    def test_a_new_ranker_starts_with_the_stored_games(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2")
+        evaluator = get_answer_evaluator("pairwise", Judge("agent1"))
+        evaluator.evaluate_experiment(experiment)
+        add_answers(experiment, "new")
+
+        result = elo_ranker.add_agent_without_games(experiment, "new", evaluator)
+        again = elo_ranker.add_agent_without_games(experiment, "new", evaluator)
+
+        assert result.wins["agent1"] == 2 * len(experiment)
+        assert result.scores["agent1"] > result.scores["agent2"]
+        assert (again.scores, again.total_games) == (result.scores, result.total_games)
+
     def test_a_game_counts_once(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "agent2")
-        evaluator = get_answer_evaluator("pairwise", Judge("Text of agent1"))
+        evaluator = get_answer_evaluator("pairwise", Judge("agent1"))
 
         for _ in range(2):
             elo_ranker.run_single_game(experiment["0"], "agent1", "agent2", evaluator, experiment=experiment)

@@ -28,6 +28,11 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
         default=False,
         description="Whether to include the text of the documents in the prompt.",
     )
+    retrieval_evaluator_name: str | None = Field(
+        default=None,
+        description="The retrieval evaluator whose scores and reasoning are used. By default, it is the first one that "
+        "evaluated the documents.",
+    )
     document_filter: Callable[[Document], bool] | None = Field(
         default=None,
         description="A function that takes a Document and returns whether to include it in the prompt.",

@@ -136,3 +136,46 @@ def test_equal_scores_keep_the_order_of_the_retriever(experiment):
 
     assert runs["one"]["q0"]["x"] > runs["one"]["q0"]["y"] == pytest.approx(1)
     assert runs["two"]["q0"]["y"] > runs["two"]["q0"]["x"] == pytest.approx(1)
+
+
+def test_two_texts_with_the_same_id_are_refused(experiment):
+    with pytest.raises(ValueError, match="document chunk"):
+        experiment.run_retrievers({"a": ListRetriever(("chunk", "one", 2), ("chunk", "two", 1))}, top_k=5)
+
+
+@pytest.mark.parametrize("name", ["documents.csv", "run.txt"])
+def test_a_changed_ranking_in_a_file_is_reported_or_replaced(experiment, tmp_path, caplog, name):
+    path = tmp_path / name
+
+    def load(ranking, **options):
+        caplog.clear()
+        if name == "run.txt":
+            path.write_text("".join(f"q0 Q0 {did} 0 {-i} a\n\n" for i, did in enumerate(ranking)))
+            experiment.add_retrieved_docs_from_runfile(str(path), {did: did for did in ranking}, **options)
+        else:
+            path.write_text("qid,did,document,agent\n" + "".join(f"q0,{did},{did},a\n" for did in ranking))
+            experiment.add_documents_from_csv(str(path), agent_col="agent", **options)
+        run = experiment.get_runs()["a"]["q0"]
+        return "".join(sorted(run, key=run.get, reverse=True)), "different from the saved ones" in caplog.text
+
+    assert load("abc") == ("abc", False)
+    assert load("abc") == ("abc", False)
+    assert load("cab") == ("abc", True)
+    assert load("cb", force=True) == ("cb", False)
+    if name == "documents.csv":
+        assert load("bd") == ("cbd", False)
+        assert load("ec") == ("cbde", True)
+
+
+def test_the_metrics_do_not_depend_on_the_query_ids_and_are_means(experiment):
+    experiment.add_retrieved_doc("Paris", "q0", "d", agent="a")
+    experiment.add_retrieved_doc("Lyon", "q1", "d", agent="a")
+    for query in experiment:
+        answer = RetrievalEvaluationAnswer(reasoning="", score=1)
+        result = RetrievalEvaluatorResult(qid=query.qid, did="d", evaluator_name="r", answer=answer)
+        experiment.add_evaluation((query, query.retrieved_docs["d"]), result)
+
+    metrics = experiment.evaluate_retrieval(["NumRet", "ERR@3"])["a"]
+
+    assert metrics["NumRet"] == 1
+    assert metrics["ERR@3"] > 0

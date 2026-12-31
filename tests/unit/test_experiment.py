@@ -924,7 +924,7 @@ class TestExperiment:
         empty_experiment.add_retrieved_doc(Document(qid="q0", did="d0", text="Brasilia."), agent="keyword", score=1.0)
         knn = FakeRetriever({"q0": [RetrievedDocument(did="d0", text="Rio.")]})
 
-        with pytest.raises(ValueError, match="namespace"):
+        with pytest.raises(ValueError, match="NamespacedRetriever"):
             empty_experiment.run_retrievers({"knn": knn}, top_k=10)
 
     def test_run_retrievers_keeps_successes_when_a_fetch_fails(self, empty_experiment):

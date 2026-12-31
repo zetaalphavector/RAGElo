@@ -2,8 +2,6 @@ import logging
 from collections.abc import Callable
 from typing import Any, ClassVar, TypeVar
 
-from pydantic import BaseModel
-
 from ragelo.evaluators.base_evaluator import BaseEvaluator, T_Result
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, get_llm_provider, split_llm_provider_kwargs
 from ragelo.types import AnswerEvaluatorResult, LLMInputPrompt, PairwiseGameEvaluatorResult, Query
@@ -330,43 +328,35 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         return any(name in get_placeholders(prompt) for prompt in prompts for name in names)
 
     def _select_documents(self, query: Query) -> list[Document]:
+        """Returns the documents for the prompt, each with the evaluation of only one retrieval evaluator."""
+        threshold, is_included = self.config.document_relevance_threshold, self.config.document_filter
+        evaluator_name = self.__find_retrieval_evaluator(query)
         documents = []
-        for d in query.retrieved_docs.values():
-            if self.config.document_relevance_threshold is not None:
-                # Skip documents with relevance below the threshold
-                if not d.evaluations:
-                    continue
-                # Get the first available retrieval evaluation
-                score = None
-                for evaluation in d.evaluations.values():
-                    if hasattr(evaluation, "answer"):
-                        answer = evaluation.answer
-                        if isinstance(answer, dict):
-                            score = answer.get("score")
-                        elif isinstance(answer, BaseModel):
-                            score = getattr(answer, "score", None)
-                        else:
-                            score = answer
-                        if score is not None:
-                            break
-
-                if score is None:
-                    continue
-                if isinstance(score, str) and score.isdigit():
-                    score = int(score)
-                if not isinstance(score, (int, float)):
-                    continue
-                if score < self.config.document_relevance_threshold:
-                    continue
-            if self.config.document_filter is not None and not self.config.document_filter(d):
+        for document in query.retrieved_docs.values():
+            evaluations = {name: result for name, result in document.evaluations.items() if name == evaluator_name}
+            score = evaluations[evaluator_name].score if evaluator_name in evaluations else None
+            if threshold is not None and (score is None or score < threshold):
                 continue
-            documents.append(d)
+            if is_included is None or is_included(document):
+                documents.append(document.model_copy(update={"evaluations": evaluations}))
         if not documents and (query.retrieved_docs or self.config.include_raw_documents):
             warn_once(
                 f"No relevant documents were retrieved for the query {query.qid}. "
                 "No documents will be provided to the Answer Evaluator."
             )
         return documents
+
+    def __find_retrieval_evaluator(self, query: Query) -> str | None:
+        if self.config.retrieval_evaluator_name:
+            return self.config.retrieval_evaluator_name
+        documents = query.retrieved_docs.values()
+        names = list(dict.fromkeys(n for d in documents for n, result in d.evaluations.items() if not result.failed))
+        if len(names) > 1:
+            warn_once(
+                f"The documents have evaluations from {', '.join(names)}. The {self.name} evaluator uses {names[0]}. "
+                "Choose another one with `retrieval_evaluator_name`."
+            )
+        return names[0] if names else None
 
 
 class AnswerEvaluatorFactory:

@@ -13,7 +13,7 @@ from ragelo.types.answer_formats import (
     EvidenceRecallSchema,
 )
 from ragelo.types.formats import LLMInputPrompt
-from ragelo.utils import string_to_template
+from ragelo.utils import string_to_template, warn_once
 
 if TYPE_CHECKING:
     from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
@@ -73,12 +73,14 @@ def get_evidence_snippets(query: Query, config_snippets: dict[str, list[str]] | 
 
     The evidence in a rubric can be the id of a document. It is replaced with the text of the document.
     """
-    if config_snippets and query.qid in config_snippets:
+    if config_snippets and config_snippets.get(query.qid):
         return config_snippets[query.qid]
 
     texts = {did: document.text for did, document in query.retrieved_docs.items() if document.text}
     evidence = [snippet for criterion in query.rubric for snippet in criterion.evidence]
     snippets = [texts.get(snippet.strip("[] "), snippet) for snippet in evidence]
+    if not snippets and not texts:
+        warn_once(f"Query {query.qid} has no evidence. Its answers are evaluated without evidence recall.")
     return list(dict.fromkeys(snippets or texts.values()))
 
 
@@ -87,14 +89,6 @@ async def evaluate_evidence_recall(
     answer_text: str,
     snippets: list[str],
 ) -> EvidenceRecallResult:
-    if not snippets:
-        return EvidenceRecallResult(
-            snippet_evaluations=[],
-            snippets_found=0,
-            total_snippets=0,
-            recall=0.0,
-        )
-
     system_prompt = EVIDENCE_RECALL_SYSTEM_PROMPT.render()
     user_prompt = EVIDENCE_RECALL_USER_PROMPT.render(snippets=snippets, answer_text=answer_text)
     llm_input = LLMInputPrompt(system_prompt=system_prompt, user_message=user_prompt)

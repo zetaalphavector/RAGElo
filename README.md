@@ -725,6 +725,8 @@ ragelo retrieval-evaluator reasoner \
 ```
 The evaluations are saved to `experiment-docs_results.jsonl`. If you run the command again, it only evaluates the documents without an evaluation. Use `--force` to evaluate all of them again.
 
+If the text of a document or the ranking of an agent changed in the CSV files, the saved values are still used, and a warning is logged. To use the new files, choose another `--output-file`.
+
 Domain expert example:
 ```bash
 ragelo retrieval-evaluator domain-expert \

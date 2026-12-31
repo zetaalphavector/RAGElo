@@ -86,6 +86,11 @@ def get_pbar(
         return tqdm(total=total, ncols=ncols, desc=desc, disable=disable)
 
 
+def to_json_value(value: Any) -> Any:
+    """Converts a value that JSON does not have, such as a NumPy number or a date."""
+    return value.item() if hasattr(value, "item") else str(value)
+
+
 def describe_exception(error: BaseException) -> str:
     """Never empty: a timeout has no message, and an empty string would read as no failure at all."""
     return f"{type(error).__name__}: {error}"

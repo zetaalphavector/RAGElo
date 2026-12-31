@@ -94,6 +94,8 @@ class RubricEvaluatorMixin:
         ]
         if getattr(self.config, "evidence_recall", False):
             inputs.append(get_evidence_snippets(query, getattr(self.config, "evidence_snippets", None)))
+        if getattr(self.config, "citation_quality", False):
+            inputs.append(sorted(query.retrieved_docs))
         return inputs
 
     def _rubric_schema(self, query: Query) -> type[BaseModel]:

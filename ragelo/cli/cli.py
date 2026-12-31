@@ -35,7 +35,10 @@ def run_all(config: CLIConfig):
         "reasoner", llm_provider=llm_provider, **config_kwargs(ReasonerEvaluatorConfig, kwargs)
     )
     answers_evaluator = get_answer_evaluator(
-        "pairwise", llm_provider=llm_provider, **config_kwargs(PairwiseEvaluatorConfig, kwargs)
+        "pairwise",
+        llm_provider=llm_provider,
+        retrieval_evaluator_name="reasoner",
+        **config_kwargs(PairwiseEvaluatorConfig, kwargs),
     )
     ranker = get_agent_ranker("elo", evaluator_name="pairwise", **config_kwargs(EloAgentRankerConfig, kwargs))
 

@@ -43,6 +43,7 @@ def _compare_answers(config: CLIPairwiseEvaluatorConfig | CLIPairwiseDomainExper
             use_progress_bar=config.use_progress_bar,
         )
         reasoner.evaluate_experiment(experiment)
+        config = config.model_copy(update={"retrieval_evaluator_name": reasoner.name})
     evaluator = get_answer_evaluator(config=config, llm_provider=llm_provider)
     evaluator.evaluate_experiment(experiment)
     experiment.save()

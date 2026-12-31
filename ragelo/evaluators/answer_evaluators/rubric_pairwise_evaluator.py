@@ -236,8 +236,8 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
         criteria = list(answer_format.criteria)
         updates: dict = {}
 
-        if self.config.evidence_recall:
-            snippets = get_evidence_snippets(query, self.config.evidence_snippets)
+        snippets = get_evidence_snippets(query, self.config.evidence_snippets) if self.config.evidence_recall else []
+        if snippets:
             recall_a = await evaluate_evidence_recall(self.llm_provider, agent_a_text, snippets)
             recall_b = await evaluate_evidence_recall(self.llm_provider, agent_b_text, snippets)
             updates["evidence_recall_a"] = recall_a

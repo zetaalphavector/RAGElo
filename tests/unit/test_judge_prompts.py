@@ -29,9 +29,9 @@ def conversations():
     return query
 
 
-def add_evaluation(query):
-    answer = RetrievalEvaluationAnswer(reasoning="It names the capital.", score=2)
-    result = RetrievalEvaluatorResult(qid="q", did="d", evaluator_name="reasoner", answer=answer)
+def add_evaluation(query, name="reasoner", reasoning="It names the capital."):
+    answer = RetrievalEvaluationAnswer(reasoning=reasoning, score=2)
+    result = RetrievalEvaluatorResult(qid="q", did="d", evaluator_name=name, answer=answer)
     query.add_evaluation(query.retrieved_docs["d"], result)
 
 
@@ -60,6 +60,18 @@ def test_the_judge_sees_the_chosen_parts_of_an_evaluation(
     assert ("scale of 0 to 2" in prompt.system_prompt) is with_score
 
 
+def test_the_judge_sees_one_evaluation_of_a_document(llm_provider_mock, query, caplog):
+    add_evaluation(query, "first", "one")
+    add_evaluation(query, "second", "two")
+
+    [prompt, _] = get_prompts(get_answer_evaluator("pairwise", llm_provider_mock, name="not chosen"), query)
+    assert "one" in prompt.user_message and "Choose another one with `retrieval_evaluator_name`" in caplog.text
+
+    evaluator = get_answer_evaluator("pairwise", llm_provider_mock, retrieval_evaluator_name="second")
+    [prompt, _] = get_prompts(evaluator, query)
+    assert "two" in prompt.user_message and "one" not in prompt.user_message
+
+
 def test_documents_without_evaluations_are_reported(llm_provider_mock, query, caplog):
     evaluator = get_answer_evaluator("pairwise", llm_provider_mock, name="without_evaluations")
     get_prompts(evaluator, query)
@@ -83,6 +95,36 @@ def test_a_custom_prompt_shows_a_conversation(llm_provider_mock, conversations, 
     assert "assistant: answer of a" in get_prompts(evaluator, conversations)[0].user_message
 
 
+def answer_every_schema(prompt, schema):
+    texts = ("reasoning", "agent_a_assessment", "agent_b_assessment", "winner_reasoning")
+    criterion = {**dict.fromkeys(texts, "text"), "fulfillment": True, "winner": "A"}
+    values = {
+        field: [] if field in {"evaluations", "claims", "citations"} else criterion for field in schema.model_fields
+    }
+    return LLMResponseType(raw_answer="", parsed_answer=schema.model_validate(values))
+
+
+@pytest.mark.parametrize("name", ["rubric_pointwise", "rubric_pairwise"])
+def test_the_built_in_criteria_follow_the_documents(llm_provider_mock, query, name):
+    query.retrieved_docs = {}
+    query.rubric = [Criterion(criterion_name="one", short_question="?")]
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
+    options = {"rich_pairwise_output": False} if name == "rubric_pairwise" else {}
+    evaluator = get_answer_evaluator(name, llm_provider_mock, evidence_recall=True, citation_quality=True, **options)
+
+    def evaluate():
+        calls = llm_provider_mock.async_call_mocker.call_count
+        assert evaluator.evaluate_all_evaluables(query) == []
+        evaluable = query.answers["a"] if name == "rubric_pointwise" else query.get_pairwise_game("a", "b")
+        criteria = [item.criterion.criterion_name for item in evaluable.evaluations[name].answer.criteria]
+        return criteria, llm_provider_mock.async_call_mocker.call_count > calls
+
+    assert evaluate() == (["one", "citation_quality"], True)
+    assert evaluate() == (["one", "citation_quality"], False)
+    query.add_retrieved_doc(Document(qid="q", did="d", text="text"))
+    assert evaluate() == (["one", "evidence_recall", "citation_quality"], True)
+
+
 @pytest.mark.parametrize("name", ["rubric_pointwise", "rubric_pairwise"])
 def test_evidence_recall_checks_the_text_of_the_documents(llm_provider_mock, conversations, name):
     conversations.add_retrieved_doc(Document(qid="q", did="d", text="Brasília is the capital."))
@@ -91,13 +133,7 @@ def test_evidence_recall_checks_the_text_of_the_documents(llm_provider_mock, con
         Criterion(criterion_name="two", short_question="?", evidence=["It was founded in 1960.", "d"]),
     ]
 
-    def answer(prompt, schema):
-        texts = ("reasoning", "agent_a_assessment", "agent_b_assessment", "winner_reasoning")
-        criterion = {**dict.fromkeys(texts, "text"), "fulfillment": True, "winner": "A"}
-        values = {field: [] if field == "evaluations" else criterion for field in schema.model_fields}
-        return LLMResponseType(raw_answer="", parsed_answer=schema.model_validate(values))
-
-    llm_provider_mock.async_call_mocker.side_effect = answer
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
     options = {"rich_pairwise_output": False} if name == "rubric_pairwise" else {}
     evaluator = get_answer_evaluator(name, llm_provider_mock, evidence_recall=True, **options)
     evaluator.evaluate_all_evaluables(conversations)

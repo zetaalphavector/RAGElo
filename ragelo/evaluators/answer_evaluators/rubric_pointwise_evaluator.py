@@ -159,8 +159,8 @@ class RubricPointwiseEvaluator(
         evidence_recall_result = None
         citation_quality_result = None
 
-        if self.config.evidence_recall:
-            snippets = get_evidence_snippets(query, self.config.evidence_snippets)
+        snippets = get_evidence_snippets(query, self.config.evidence_snippets) if self.config.evidence_recall else []
+        if snippets:
             evidence_recall_result = await evaluate_evidence_recall(
                 self.llm_provider, evaluable.final_response, snippets
             )

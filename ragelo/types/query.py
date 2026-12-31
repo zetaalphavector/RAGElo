@@ -3,10 +3,10 @@ import json
 import logging
 import math
 import warnings
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, PrivateAttr, field_validator
+from pydantic import BaseModel, PrivateAttr, field_validator, model_validator
 
 from ragelo.types.answer_formats import Criterion
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
@@ -16,6 +16,17 @@ logger = logging.getLogger(__name__)
 
 
 LabelKind = Literal["relevance", "subtopics"]
+
+
+def choose_score(score: float | None, used_scores: set[float]) -> float:
+    """Returns a score for the next document in a ranking.
+
+    Two documents never have the same score. The score of the n-th document without one is 1/n.
+    """
+    score = min({1 / (1 + len(used_scores)), *used_scores}) if score is None else float(score)
+    while score in used_scores and math.isfinite(score):
+        score = math.nextafter(score, -math.inf)
+    return score
 
 
 def get_labels(document: Document, evaluator_name: str | None, kind: LabelKind) -> Any:
@@ -110,6 +121,14 @@ class Query(BaseModel):
         """Replaces the ids from older versions."""
         return {game.game_id: game for game in games.values()}
 
+    @model_validator(mode="after")
+    def link_games_to_answers(self) -> Self:
+        """Makes the games and `answers` share the same objects."""
+        for game in self.pairwise_games.values():
+            game.agent_a_answer = self.answers.get(game.agent_a_answer.agent, game.agent_a_answer)
+            game.agent_b_answer = self.answers.get(game.agent_b_answer.agent, game.agent_b_answer)
+        return self
+
     def add_metadata(self, metadata: dict[str, Any] | None):
         """Adds metadata to the query.
 
@@ -165,7 +184,7 @@ class Query(BaseModel):
             agent: The agent that retrieved the document.
             force: Whether to replace the text and the metadata of the stored document. The new document starts
                 without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
-            exist_ok: Whether to skip the warning about a document that is already there with a different text.
+            exist_ok: Whether to skip the warning about a document that is already there with other values.
         """
         stored = self.retrieved_docs.get(doc.did)
         if stored is None:
@@ -174,20 +193,50 @@ class Query(BaseModel):
             kept = {"evaluations": {}, "retrieved_by": dict(stored.retrieved_by)}
             stored = self.retrieved_docs[doc.did] = doc.model_copy(update=kept, deep=True)
             self.__discard_results("did", doc.did)
-        elif not force and not exist_ok and stored.text != doc.text:
+        elif (
+            not force
+            and not exist_ok
+            and (stored.text != doc.text or (doc.metadata or stored.metadata) != stored.metadata)
+        ):
+            name = "text" if stored.text != doc.text else "metadata"
             logger.warning(
-                f"Query {self.qid} already has a document {doc.did} with a different text. The new text is ignored. "
+                f"Query {self.qid} already has a document {doc.did} with a different {name}. The new {name} is ignored. "
                 "Use force=True to replace the old one."
             )
         stored.retrieved_by.update(doc.retrieved_by)
-        if agent is not None:
-            others = [document for document in self.retrieved_docs.values() if document is not stored]
-            used_scores = {document.retrieved_by[agent] for document in others if agent in document.retrieved_by}
-            if score is None:
-                score = stored.retrieved_by.get(agent, 1 / (1 + len(used_scores)))
-            while score in used_scores and math.isfinite(score):
-                score = math.nextafter(score, -math.inf)
-            stored.add_retrieved_by(agent, score, force)
+        if agent is not None and (agent not in stored.retrieved_by or (force and score is not None)):
+            stored.retrieved_by.pop(agent, None)
+            stored.retrieved_by[agent] = choose_score(score, self.__get_scores(agent))
+
+    def __get_scores(self, agent: str) -> set[float]:
+        return {
+            document.retrieved_by[agent] for document in self.retrieved_docs.values() if agent in document.retrieved_by
+        }
+
+    def add_ranking(self, agent: str, documents: Iterable[str] | Mapping[str, float], force: bool = False) -> bool:
+        """Adds an agent to documents of this query.
+
+        Args:
+            agent: The agent that retrieved the documents.
+            documents: The ids of the documents, best first, or the score of each id.
+            force: Whether to replace the ranking that the agent already has. By default, only new documents are added.
+
+        Returns:
+            Whether the agent now ranks these documents in this order.
+        """
+        scores = documents if isinstance(documents, Mapping) else dict.fromkeys(documents)
+        if force:
+            for document in self.retrieved_docs.values():
+                document.retrieved_by.pop(agent, None)
+        used_scores = self.__get_scores(agent)
+        for did, score in scores.items():
+            document = self.retrieved_docs[did]
+            if agent not in document.retrieved_by:
+                document.retrieved_by[agent] = choose_score(score, used_scores)
+                used_scores.add(document.retrieved_by[agent])
+        stored = {did: self.retrieved_docs[did].retrieved_by[agent] for did in scores}
+        expected = sorted(scores, key=lambda did: scores[did] or 0, reverse=True)
+        return sorted(stored, key=lambda did: stored[did], reverse=True) == expected
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:
         """Adds the answer of an agent.
@@ -321,12 +370,15 @@ class Query(BaseModel):
                 # as round() sends 0.5 to 0 but 1.5 to 2.
                 label = math.floor(score + 0.5)
                 qrels[did] = label if label >= relevance_threshold else 0
-        if missing := len(self.retrieved_docs) - len(qrels):
+        self._warn_about_missing_labels(len(qrels), evaluator_name)
+        return qrels
+
+    def _warn_about_missing_labels(self, n_labels: int, evaluator_name: str | None) -> None:
+        if missing := len(self.retrieved_docs) - n_labels:
             logger.warning(
                 f"Query {self.qid}: {missing} of {len(self.retrieved_docs)} documents do not have a score from "
                 f"{evaluator_name or 'a retrieval evaluator'}."
             )
-        return qrels
 
     def get_runs(self, agents: list[str] | None = None) -> dict[str, dict[str, dict[str, float]]]:
         """Returns the score of each document, by agent.
