@@ -204,6 +204,9 @@ def test_trec_files_are_complete_or_refused(tmp_path):
 
     assert (tmp_path / "new" / "runs" / "org%2Fa%20model.run").read_text() == "q0 Q0 d 1 1.0 org%2Fa%20model\n"
     assert (tmp_path / "files" / "org%2Fa%20model.json").exists()
+    reopened = build()
+    reopened.add_retrieved_docs_from_runfile(str(tmp_path / "new" / "runs" / "org%2Fa%20model.run"), {"d": "text"})
+    assert reopened.get_runs(["org/a model"]) == {"org/a model": {"q0": {"d": 1}}}
     with pytest.raises(ValueError, match="csv"):
         experiment.get_runs(output_path=tmp_path / "runs", output_format="csv")
     experiment.add_retrieved_doc("text", "q0", "with space", agent="a")
@@ -234,3 +237,23 @@ def test_an_id_that_a_trec_file_cannot_store_is_refused(tmp_path, did):
 def test_the_number_of_games_is_positive(llm_provider_mock, n_games):
     with pytest.raises(ValueError, match="n_games_per_query"):
         get_answer_evaluator("pairwise", llm_provider_mock, n_games_per_query=n_games)
+
+
+@pytest.mark.parametrize("score", [float("nan"), float("inf"), float("-inf")])
+def test_a_score_must_be_a_finite_number(score):
+    experiment = build()
+    query = experiment["q0"]
+    document = query.retrieved_docs["d"]
+
+    with pytest.raises(ValueError, match="finite number"):
+        experiment.add_retrieved_doc(document, score=score, agent="a", force=True)
+    with pytest.raises(ValueError, match="finite number"):
+        query.add_ranking("a", [document], [score], force=True)
+    assert experiment.get_runs() == {"a": {"q0": {"d": 1}}}
+
+
+def test_an_experiment_can_change_while_it_is_read():
+    experiment = build(3)
+    for i, _ in enumerate(experiment):
+        experiment.add_query("question", query_id=f"new{i}")
+    assert len(experiment) == 6

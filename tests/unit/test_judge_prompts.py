@@ -158,6 +158,13 @@ def test_the_citation_judge_sees_the_documents(llm_provider_mock, query, name):
     prompts = get_citation_prompts(max_context_chars=50)
     assert len(prompts) == 2 and all("characters cut here" in prompt for prompt in prompts)
 
+    for did, agent, score in (("first", "a", 0.9), ("second", "a", 0.8), ("other", "b", 0.7)):
+        query.add_retrieved_doc(Document(qid="q", did=did, text=did), agent=agent, score=score)
+    first_prompt, last_prompt = get_citation_prompts()
+    assert "[Document 1] | first" in first_prompt and "[Document 2] | second" in first_prompt
+    assert "[Document 1] | other" in last_prompt and "[Document 3] | first" in last_prompt
+    assert get_citation_prompts() == []
+
     query.add_retrieved_doc(Document(qid="q", did="d7", text="red"), force=True)
     prompts = get_citation_prompts()
     assert len(prompts) == 2 and all("| red" in prompt for prompt in prompts)
@@ -216,3 +223,15 @@ def test_every_part_of_a_prompt_is_sent_as_a_message():
         system,
         {"role": "user", "content": "u"},
     ]
+
+
+@pytest.mark.parametrize("option", ["citation_quality", "evidence_recall"])
+def test_the_documents_of_one_evaluation_reach_the_built_in_criteria(llm_provider_mock, option):
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
+    query = Query(qid="q", query="?", rubric=[Criterion(criterion_name="one", short_question="?")])
+    evaluator = get_answer_evaluator("rubric_pointwise", llm_provider_mock, **{option: True})
+
+    evaluator.evaluate(query, "answer", retrieved_documents=["blue"])
+
+    prompts = [call.args[0].user_message for call in llm_provider_mock.async_call_mocker.call_args_list]
+    assert "blue" in prompts[-1]

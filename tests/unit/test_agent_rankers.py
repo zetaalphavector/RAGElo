@@ -219,7 +219,7 @@ class TestEloRanker:
         assert (result.scores.keys(), result.std_dev) == ({"new"}, {"new": 0})
 
     @pytest.mark.parametrize("play", ["run_single_game", "add_agent_without_games"])
-    def test_a_missing_rubric_is_generated(self, elo_ranker, experiment, play):
+    def test_a_missing_rubric_is_generated(self, elo_ranker, experiment, tmp_path, play):
         add_answers(experiment, "agent1", "agent2")
         query, other = list(experiment)[:2]
         n_rubrics = []
@@ -238,10 +238,15 @@ class TestEloRanker:
 
         evaluator = get_answer_evaluator("rubric_pairwise", RubricJudge(), rich_pairwise_output=False)
         if play == "run_single_game":
-            elo_ranker.run_single_game(query, "agent1", "agent2", evaluator)
+            experiment.save_path, experiment.save_on_disk = tmp_path / "one.json", True
+            experiment.evaluations_cache_path = tmp_path / "one_results.jsonl"
+            elo_ranker.run_single_game(query, "agent1", "agent2", evaluator, experiment=experiment)
             assert (elo_ranker.total_games, len(n_rubrics)) == (1, 1)
+            assert Experiment(experiment.experiment_name, tmp_path / "one.json")[query.qid].rubric == query.rubric
         else:
-            elo_ranker.add_agent_without_games(experiment, "agent1", evaluator)
+            coverage = get_retrieval_evaluator("rubric_coverage", RubricJudge())
+            with pytest.warns(UserWarning):
+                elo_ranker.add_agent_without_games(experiment, "agent1", evaluator, retrieval_evaluator=coverage)
             assert query.pairwise_games and not other.pairwise_games
             assert len(n_rubrics) == len(experiment)
 
@@ -379,13 +384,13 @@ class TestEloRanker:
         assert elo_ranker.total_games == 1
         assert rating == EloRanker(EloAgentRankerConfig(tournaments=1)).run(experiment).scores["agent1"]
 
-    def test_a_new_agent_is_asked_for_its_missing_answers(self, elo_ranker, experiment):
+    def test_a_new_agent_is_asked_for_its_missing_answers(self, elo_ranker, experiment, caplog):
         add_answers(experiment, "agent1", "agent2")
 
         async def ask(qid, text):
             if qid == "1":
                 raise TimeoutError
-            return "Text of new.", ["a document"]
+            return "Text of new.", ["a document", Document(qid=qid, did="0", text="Another text.")]
 
         evaluator = get_answer_evaluator("pairwise", Judge("new"))
         result = elo_ranker.add_agent_without_games(experiment, "new", evaluator, agent_callable=ask)
@@ -394,6 +399,7 @@ class TestEloRanker:
         assert "new" not in experiment["1"].answers
         [document] = [d for d in experiment["0"].retrieved_docs.values() if d.text == "a document"]
         assert document.retrieved_by == {"new": 1.0}
+        assert "already has a document 0 with a different text" in caplog.text
 
     def test_the_games_of_one_evaluator_are_ranked(self, experiment):
         add_answers(experiment, "agent1", "agent2")

@@ -359,5 +359,7 @@ def test_agents_that_need_the_same_file_are_refused(experiment, tmp_path):
 
     with pytest.raises(ValueError, match="BM25 and bm25 have the same file name"):
         experiment.get_runs(output_path=tmp_path / "all")
+    with pytest.raises(ValueError, match="BM25 and bm25 have the same file name"):
+        experiment.get_run_files(output_dir=tmp_path / "all")
     experiment.get_runs(["bm25"], output_path=tmp_path / "one")
     assert (tmp_path / "one" / "bm25.run").is_file()

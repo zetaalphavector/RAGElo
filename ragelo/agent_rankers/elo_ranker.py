@@ -143,10 +143,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
 
         if retrieval_evaluator:
             await retrieval_evaluator.evaluate_all_evaluables_async(query)
-            if experiment:
-                experiment.save()
-
         await answer_evaluator._prepare_query(query)
+        if experiment is not None:
+            experiment.save()
         evaluation = await self.__play(query, agent_a, agent_b, answer_evaluator, experiment)
         if experiment is not None:
             self.__calculate_ratings(experiment, answer_evaluator.name)
@@ -294,9 +293,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             games = [(query, opponent) for query, opponent in games if new_agent in query.answers]
         not_ready = set()
         for query in {query.qid: query for query, _ in games}.values():
-            if retrieval_evaluator:
-                await retrieval_evaluator.evaluate_all_evaluables_async(query)
             try:
+                if retrieval_evaluator:
+                    await retrieval_evaluator.evaluate_all_evaluables_async(query)
                 await answer_evaluator._prepare_query(query)
             except Exception as error:  # noqa: BLE001
                 logger.warning(f"No games are played for query {query.qid}: {describe_exception(error)}")
@@ -357,7 +356,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 else:
                     did = hashlib.sha256(str(document).encode()).hexdigest()[:12]
                     document = Document(qid=query.qid, did=did, text=str(document))
-                experiment.add_retrieved_doc(document, query.qid, score=score, agent=agent, exist_ok=True)
+                experiment.add_retrieved_doc(document, query.qid, score=score, agent=agent)
             experiment.add_agent_answer(AgentAnswer(qid=query.qid, agent=agent, text=str(text)))
 
         missing = {query.qid: query for query in queries if agent not in query.answers}

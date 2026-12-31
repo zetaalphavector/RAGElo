@@ -23,9 +23,14 @@ def choose_score(score: float | None, used_scores: set[float]) -> float:
     """Returns a score for the next document in a ranking.
 
     Two documents never have the same score. The score of the n-th document without one is 1/n.
+
+    Raises:
+        ValueError: If the score is infinite or not a number.
     """
+    if score is not None and not math.isfinite(score):
+        raise ValueError(f"The score of a document must be a finite number, not {score}")
     score = min({1 / (1 + len(used_scores)), *used_scores}) if score is None else float(score)
-    while score in used_scores and math.isfinite(score):
+    while score in used_scores:
         score = math.nextafter(score, -math.inf)
     return score
 
@@ -226,8 +231,7 @@ class Query(BaseModel):
                 "score is ignored. Use force=True to replace the old one."
             )
         if old_score is None or (force and score is not None):
-            stored.retrieved_by.pop(agent, None)
-            stored.retrieved_by[agent] = choose_score(score, self.__get_scores(agent))
+            stored.retrieved_by[agent] = choose_score(score, self.__get_scores(agent) - {old_score})
 
     def __get_scores(self, agent: str) -> set[float]:
         return {

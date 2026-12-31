@@ -71,7 +71,7 @@ class OpenAIProvider(BaseLLMProvider):
             try:
                 parsed_answer = response_schema.model_validate_json(raw_answer)
             except ValidationError as e:
-                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema)) from e
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema, e)) from e
 
         else:
             try:
@@ -82,7 +82,7 @@ class OpenAIProvider(BaseLLMProvider):
                 )
             except ValidationError as e:
                 raw_answer = str(e.errors()[0]["input"])
-                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema)) from e
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema, e)) from e
             except Exception as e:
                 raise ValueError(f"OpenAI request failed: {e}") from e
             if not isinstance(answer.output_parsed, response_schema):
@@ -100,10 +100,15 @@ class OpenAIProvider(BaseLLMProvider):
             )
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=parsed_answer, usage=usage)
 
-    def __describe_invalid_answer(self, raw_answer: str, response_schema: type[BaseModel]) -> str:
+    def __describe_invalid_answer(
+        self, raw_answer: str, response_schema: type[BaseModel], error: ValidationError | None = None
+    ) -> str:
+        reason = f"If it is empty or cut, set a higher max_tokens (now {self.config.max_tokens})."
+        if error and (detail := error.errors()[0])["type"] != "json_invalid":
+            reason = f"The problem is in {'.'.join(map(str, detail['loc']))}: {detail['msg']}."
         return (
-            f"The answer of the model does not have the format {response_schema.__name__}. If it is empty or cut, set a "
-            f"higher max_tokens (now {self.config.max_tokens}). The answer was: {raw_answer}"
+            f"The answer of the model does not have the format {response_schema.__name__}. {reason} The answer was: "
+            f"{raw_answer}"
         )
 
     def _create_client(self) -> AsyncOpenAI:

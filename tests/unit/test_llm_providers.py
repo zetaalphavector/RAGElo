@@ -33,6 +33,24 @@ def test_the_error_of_a_cut_answer_names_the_limit(provider_fixture, request, fl
     assert str(error.value).endswith(f"The answer was: {text}")
 
 
+@pytest.mark.parametrize("provider_fixture", ["openai_provider_structured", "openai_provider_json_mode"])
+def test_the_error_of_a_wrong_answer_names_the_field(provider_fixture, request, flexible_openai_client_mock):
+    text = '{"reasoning": "r", "score": "high"}'
+
+    async def answer(**kwargs):
+        if "text_format" in kwargs:
+            kwargs["text_format"].model_validate_json(text)
+        return MagicMock(output_text=text)
+
+    responses = flexible_openai_client_mock.responses
+    responses.parse.side_effect = responses.create.side_effect = answer
+    provider = request.getfixturevalue(provider_fixture)
+
+    with pytest.raises(ValueError, match="The problem is in score") as error:
+        provider(LLMInputPrompt(user_message="Evaluate."), response_schema=RetrievalEvaluationAnswer)
+    assert "max_tokens" not in str(error.value)
+
+
 class TestOpenAIProvider:
     """Tests for OpenAIProvider with real-world answer schemas.
 

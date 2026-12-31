@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from typing import TYPE_CHECKING
 
 from ragelo.evaluators.answer_evaluators.answer_context import add_context
@@ -57,7 +58,7 @@ CITATION_QUALITY_SYSTEM_PROMPT = string_to_template(
     4. For each citation, determine whether it includes a relevant excerpt or quote from the source.
 
     {% if has_documents %}
-    The documents in the context are the relevant sources. The answer can cite a document by its id, its title or its number.
+    The documents in the context are the relevant sources. The answer can cite a document by its id or by its number. The documents retrieved by the agent have the first numbers.
     If an answer cites one of these documents, its excerpt only counts if the document contains it, or says the same in other words.
     An excerpt that the document does not contain, or that contradicts the document, is not a relevant excerpt.
     {% endif %}
@@ -86,6 +87,14 @@ def get_evidence_snippets(query: Query, config_snippets: dict[str, list[str]] | 
     if not snippets and not texts:
         warn_once(f"Query {query.qid} has no evidence. Its answers are evaluated without evidence recall.")
     return list(dict.fromkeys(snippets or texts.values()))
+
+
+def sort_documents(query: Query, agent: str) -> list[Document]:
+    """Returns the documents, with the ones of `agent` first.
+
+    A citation such as [1] then has the same number in the answer and in the prompt.
+    """
+    return sorted(query.retrieved_docs.values(), key=lambda document: -document.retrieved_by.get(agent, -math.inf))
 
 
 async def evaluate_evidence_recall(

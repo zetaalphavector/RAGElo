@@ -226,7 +226,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         The rubric is copied first. If it is edited during the evaluation, the result still has the criteria that the
         judge saw.
         """
-        fingerprint = self._compute_fingerprint(query, prompts)
+        fingerprint = self._compute_fingerprint(query, evaluable, prompts)
         query = query.model_copy(update={"rubric": [criterion.model_copy(deep=True) for criterion in query.rubric]})
         result = await self._evaluate_prompts(query, evaluable, prompts)
         result.fingerprint = fingerprint
@@ -279,20 +279,20 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             prompts = self._build_prompts(query, evaluable)
         except Exception:  # noqa: BLE001
             return None
-        return stored if stored.fingerprint == self._compute_fingerprint(query, prompts) else None
+        return stored if stored.fingerprint == self._compute_fingerprint(query, evaluable, prompts) else None
 
-    def _compute_fingerprint(self, query: Query, prompts: list[LLMInputPrompt]) -> str:
+    def _compute_fingerprint(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> str:
         """Returns a hash of the evaluation's inputs."""
         schemas = [self._resolve_response_schema(prompt) for prompt in prompts]
         inputs = {
             "model": getattr(self.llm_provider.config, "model", None),
             "prompts": [prompt.model_dump(exclude={"llm_response_schema", "batch_key"}) for prompt in prompts],
             "schemas": [schema.model_json_schema() for schema in schemas],
-            "scoring": self._get_scoring_inputs(query),
+            "scoring": self._get_scoring_inputs(query, evaluable),
         }
         return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()[:16]
 
-    def _get_scoring_inputs(self, query: Query) -> Any:
+    def _get_scoring_inputs(self, query: Query, evaluable: Evaluable) -> Any:
         """Returns the inputs missing from the prompts."""
         return None
 

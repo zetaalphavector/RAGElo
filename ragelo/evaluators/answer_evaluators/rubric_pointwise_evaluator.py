@@ -9,6 +9,7 @@ from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     evaluate_evidence_recall,
     evidence_recall_criterion,
     get_evidence_snippets,
+    sort_documents,
 )
 from ragelo.evaluators.rubric_evaluator_mixin import RubricEvaluatorMixin
 from ragelo.types.answer_formats import Criterion, CriterionEvaluationPointwise, RubricPointwiseAnswerFormat
@@ -177,7 +178,7 @@ class RubricPointwiseEvaluator(
             citation_quality_result = await evaluate_citation_quality(
                 self.llm_provider,
                 evaluable.final_response,
-                list(query.retrieved_docs.values()),
+                sort_documents(query, evaluable.agent),
                 self.config.max_context_chars,
             )
             criteria.append(

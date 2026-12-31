@@ -15,7 +15,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from pathlib import Path
 from statistics import fmean
 from typing import TYPE_CHECKING, Any, Literal, ParamSpec, Self, TypeVar
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from ragelo.measures import (
     UNADDRESSED_DOC_PREFIX,
@@ -143,9 +143,9 @@ class Experiment:
             self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
             if not self.save_path.exists():
                 self.evaluations_cache_path.touch()
-            self.__saved_version = self.__get_version(self.save_path)
         else:
             logger.info("The experiment is not saved to disk, because `save_on_disk` is False.")
+        self.__saved_version = self.__get_version(self.save_path) if self.save_path else None
         if self.save_path and self.save_path.is_file() and self.save_path.stat().st_size > 0:
             self.evaluations_cache_path = self.evaluations_cache_path or self.__get_results_path(self.save_path)
             self._load_from_cache(self.save_path)
@@ -613,6 +613,7 @@ class Experiment:
                 f"Evaluators with such scores: {', '.join(find_labelers(self, kind)) or 'none'}."
             )
 
+    @one_thread_at_a_time
     def get_rubric_qrels(
         self,
         retrieval_evaluator_name: str | None = None,
@@ -653,6 +654,7 @@ class Experiment:
             )
         return qrels
 
+    @one_thread_at_a_time
     def get_qrels(
         self,
         relevance_threshold: int = 0,
@@ -702,10 +704,20 @@ class Experiment:
         path.write_text("".join(lines), encoding="utf-8")
 
     @staticmethod
-    def __encode_name(agent: str) -> str:
-        """Returns a name for a file or a TREC run. Two agents never have the same one."""
-        return re.sub(r'[\\/:*?"<>|%\s]', lambda match: quote(match[0], safe=""), agent)
+    def __get_file_names(agents: Iterable[str]) -> dict[str, str]:
+        """Returns a name for the file and the TREC run of each agent."""
+        names = {agent: re.sub(r'[\\/:*?"<>|%\s]', lambda match: quote(match[0], safe=""), agent) for agent in agents}
+        agents_by_name: dict[str, str] = {}
+        for agent, name in names.items():
+            other = agents_by_name.setdefault(name.casefold(), agent)
+            if other != agent:
+                raise ValueError(
+                    f"The agents {other} and {agent} have the same file name on some systems. Export them one by one "
+                    "with `agents`, to different folders."
+                )
+        return names
 
+    @one_thread_at_a_time
     def get_runs(
         self,
         agents: list[str] | None = None,
@@ -732,21 +744,16 @@ class Experiment:
         if output_path and self.__is_trec(output_format):
             output_path = Path(output_path)
             output_path.mkdir(parents=True, exist_ok=True)
-            names = {agent.casefold(): agent for agent in runs_by_agent}
-            if same := [agent for agent in runs_by_agent if names[agent.casefold()] != agent]:
-                raise ValueError(
-                    f"The agents {same[0]} and {names[same[0].casefold()]} have the same file name on some systems. "
-                    "Export them one by one with `agents`, to different folders."
-                )
+            names = self.__get_file_names(runs_by_agent)
             for agent, run in runs_by_agent.items():
                 rows = (
-                    (qid, "Q0", did, rank, score, self.__encode_name(agent))
+                    (qid, "Q0", did, rank, score, names[agent])
                     for qid, docs in run.items()
                     for rank, (did, score) in enumerate(
                         sorted(docs.items(), key=lambda x: x[1], reverse=True), start=1
                     )
                 )
-                self.__write_trec(output_path / f"{self.__encode_name(agent)}.run", rows)
+                self.__write_trec(output_path / f"{names[agent]}.run", rows)
         elif output_path:
             Path(output_path).write_text(json.dumps(runs_by_agent), encoding="utf-8")
 
@@ -768,6 +775,7 @@ class Experiment:
             yield result
         yield from self.elo_tournaments
 
+    @one_thread_at_a_time
     def get_results(self, output_path: str | Path | None = None) -> list[dict[str, Any]]:
         """Returns the evaluations as a table.
 
@@ -786,6 +794,7 @@ class Experiment:
                 writer.writerows(rows)
         return [{name: row.get(name) for name in columns} for row in rows]
 
+    @one_thread_at_a_time
     def get_run_files(
         self,
         agents: list[str] | None = None,
@@ -820,8 +829,9 @@ class Experiment:
         if output_dir is not None:
             output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
+            names = self.__get_file_names(run_files)
             for agent, run_file in run_files.items():
-                (output_dir / f"{self.__encode_name(agent)}.json").write_text(
+                (output_dir / f"{names[agent]}.json").write_text(
                     run_file.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
                 )
             logger.info(f"Wrote {len(run_files)} run files to {output_dir}")
@@ -849,10 +859,14 @@ class Experiment:
             raise ValueError("Cannot save experiment without a save path")
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        if not (self.save_on_disk and self.save_path and output_path.resolve() == self.save_path.resolve()):
+        is_own_file = self.save_path is not None and output_path.resolve() == self.save_path.resolve()
+        if not (self.save_on_disk and is_own_file):
             results = list(self.__results())
             lines = [f"{result.model_dump_json()}\n" for result in results]
             results_path = self.__get_results_path(output_path)
+            own_results_path = self.evaluations_cache_path
+            if own_results_path and not is_own_file and results_path.resolve() == own_results_path.resolve():
+                raise ValueError(f"The copy needs another name, because this experiment already uses {results_path}.")
             if results_path.exists():
                 with results_path.open(encoding="utf-8") as f:
                     lost = set(f) - set(lines)
@@ -874,7 +888,6 @@ class Experiment:
         output_dict["experiment_name"] = self.experiment_name
         output_dict["elo_tournaments"] = [tournament.model_dump() for tournament in self.elo_tournaments]
 
-        is_own_file = self.save_path is not None and output_path.resolve() == self.save_path.resolve()
         if is_own_file and self.__get_version(output_path) != self.__saved_version:
             logger.warning(
                 f"Another process or another Experiment object changed {output_path}. Its changes are overwritten. Use one "
@@ -1091,6 +1104,7 @@ class Experiment:
                     raise ValueError(
                         f"Line {number} of {run_file_path} does not have 6 values: {line.strip()}"
                     ) from error
+                agent = unquote(agent)
                 if qid not in self.queries:
                     unknown_queries.add(qid)
                 elif did not in corpus:
@@ -1252,7 +1266,7 @@ class Experiment:
         return len(self.queries)
 
     def __iter__(self):
-        return iter(self.queries.values())
+        return iter(list(self.queries.values()))
 
     def __getitem__(self, key: str) -> Query:
         return self.queries[key]

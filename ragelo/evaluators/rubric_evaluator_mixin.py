@@ -1,16 +1,19 @@
+import logging
 import warnings
-from typing import Any
+from typing import Any, cast
 
 from pydantic import BaseModel
 
-from ragelo.evaluators.answer_evaluators.builtin_criteria import get_evidence_snippets
+from ragelo.evaluators.answer_evaluators.builtin_criteria import get_evidence_snippets, sort_documents
 from ragelo.generators.rubric_generator import RubricGenerator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import Criterion, check_criterion_names
 from ragelo.types.configurations import RubricConfigMixin, RubricGeneratorConfig
-from ragelo.types.evaluables import ChatMessage, Evaluable
+from ragelo.types.evaluables import AgentAnswer, ChatMessage, Evaluable, PairwiseGame
 from ragelo.types.experiment import Experiment
 from ragelo.types.query import Query
+
+logger = logging.getLogger(__name__)
 
 
 class RubricEvaluatorMixin:
@@ -56,6 +59,8 @@ class RubricEvaluatorMixin:
                 f"`rubrics` has no rubric for the query {missing[0]}, but it has one for {unknown[0]}, which is not in "
                 "the experiment. Use the query ids of the experiment as the keys."
             )
+        if unknown:
+            logger.warning(f"`rubrics` has rubrics for queries that are not in the experiment: {', '.join(unknown)}")
         contexts = {}
         for query in experiment:
             context = self._rubric_conversation_context(query)
@@ -79,7 +84,7 @@ class RubricEvaluatorMixin:
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return []
 
-    def _get_scoring_inputs(self, query: Query) -> Any:
+    def _get_scoring_inputs(self, query: Query, evaluable: Evaluable) -> Any:
         """Returns the rubric and the inputs of the built-in criteria."""
         builtin_criteria = {
             "evidence_recall",
@@ -95,7 +100,14 @@ class RubricEvaluatorMixin:
         if getattr(self.config, "evidence_recall", False):
             inputs.append(get_evidence_snippets(query, getattr(self.config, "evidence_snippets", None)))
         if getattr(self.config, "citation_quality", False):
-            inputs.append([(document.did, document.text) for document in query.retrieved_docs.values()])
+            answers = (
+                [evaluable.agent_a_answer, evaluable.agent_b_answer]
+                if isinstance(evaluable, PairwiseGame)
+                else [cast(AgentAnswer, evaluable)]
+            )
+            for answer in answers:
+                documents = sort_documents(query, answer.agent)
+                inputs.append([(document.did, document.text) for document in documents])
             inputs.append(getattr(self.config, "max_context_chars", None))
         return inputs
 

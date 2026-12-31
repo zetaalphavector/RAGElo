@@ -132,7 +132,7 @@ class TestRubricGenerator:
             side_effect=lambda *_: LLMResponseType(raw_answer="", parsed_answer=RubricSchema(criteria=[]))
         )
 
-        with pytest.raises(RuntimeError, match="without criteria"):
+        with pytest.raises(RuntimeError, match="without criteria.*keep the rubric that they had: 0, 1"):
             get_rubric_generator(llm_provider_mock).generate_experiment(experiment, force=True)
         assert all(query.rubric == _criteria() for query in experiment)
 
@@ -166,12 +166,13 @@ class TestSuppliedRubrics:
         assert experiment["1"].rubric[0].criterion_name == "old"
 
     def test_rubrics_for_more_queries_than_the_experiment_has_are_accepted(
-        self, experiment, llm_provider_mock, name, get_evaluator
+        self, experiment, llm_provider_mock, caplog, name, get_evaluator
     ):
         rubrics = {qid: RUBRIC for qid in [*experiment.keys(), "other_experiment"]}
         evaluator = get_evaluator(name, llm_provider_mock, rubrics=rubrics)
         call_async_fn(evaluator._prepare_experiment, experiment)
         assert all(query.rubric == RUBRIC for query in experiment)
+        assert "not in the experiment: other_experiment" in caplog.text
 
 
 class TestRubricFingerprint:

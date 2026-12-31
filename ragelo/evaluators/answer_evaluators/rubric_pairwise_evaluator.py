@@ -11,6 +11,7 @@ from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     evaluate_evidence_recall,
     evidence_recall_criterion,
     get_evidence_snippets,
+    sort_documents,
 )
 from ragelo.evaluators.answer_evaluators.pairwise_evaluator import PairwiseAnswerEvaluator
 from ragelo.evaluators.rubric_evaluator_mixin import RubricEvaluatorMixin
@@ -253,10 +254,11 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
 
         if self.config.citation_quality:
-            documents = list(query.retrieved_docs.values())
+            docs_a = sort_documents(query, evaluable.agent_a_answer.agent)
+            docs_b = sort_documents(query, evaluable.agent_b_answer.agent)
             max_chars = self.config.max_context_chars
-            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, documents, max_chars)
-            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, documents, max_chars)
+            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, docs_a, max_chars)
+            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, docs_b, max_chars)
             updates["citation_quality_a"] = cq_a
             updates["citation_quality_b"] = cq_b
             score_a = citation_quality_score(cq_a)

@@ -168,9 +168,11 @@ class RubricGenerator:
             experiment.save()
         if failures:
             qid, error = failures[0]
+            hint = "Generated rubrics are saved, so re-running only retries these."
+            if force:
+                hint = f"These queries keep the rubric that they had: {', '.join(qid for qid, _ in failures)}."
             raise RuntimeError(
-                f"{len(failures)} rubrics were not generated, first: {qid}: {error!r}. "
-                "Generated rubrics are saved, so re-running only retries these."
+                f"{len(failures)} rubrics were not generated, first: {qid}: {error!r}. {hint}"
             ) from error
 
     def _build_message(self, query: Query, conversation_context: list[ChatMessage] | None) -> LLMInputPrompt:

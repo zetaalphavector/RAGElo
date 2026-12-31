@@ -369,3 +369,39 @@ def test_evaluations_can_be_added_while_others_are_saved(tmp_path):
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(add, range(300)))
     assert count(Experiment("saved", tmp_path / "one.json")) == 300
+
+
+def test_a_copy_does_not_share_the_results_file(tmp_path):
+    experiment = build(tmp_path / "one.json", evaluations_cache_path=tmp_path / "two_results.jsonl")
+
+    with pytest.raises(ValueError, match="another name"):
+        experiment.save(tmp_path / "two.json")
+    assert not (tmp_path / "two.json").exists()
+
+
+def test_an_experiment_that_is_not_saved_can_be_written_to_its_file(tmp_path, caplog):
+    build(tmp_path / "one.json")
+    experiment = Experiment("saved", tmp_path / "one.json", save_on_disk=False)
+    experiment.add_query("question", query_id="new")
+    experiment.save(tmp_path / "one.json")
+
+    assert "Another process" not in caplog.text
+
+
+def test_an_experiment_can_be_read_while_threads_change_it(tmp_path):
+    experiment = build(None, save_on_disk=False)
+    answer = RetrievalEvaluationAnswer(reasoning="", score=1)
+    result = RetrievalEvaluatorResult(qid="q", did="d", evaluator_name="judge", answer=answer)
+    experiment.add_evaluation((experiment["q"], experiment["q"].retrieved_docs["d"]), result, should_print=False)
+
+    def change(number):
+        experiment.add_query("question", query_id=f"new{number}")
+        experiment.add_retrieved_doc("text", "q", f"d{number}", agent="a")
+
+    with ThreadPoolExecutor(4) as pool:
+        changes = [pool.submit(change, number) for number in range(1500)]
+        while not all(future.done() for future in changes):
+            experiment.get_results()
+            experiment.get_qrels()
+            experiment.get_runs()
+    assert all(future.exception() is None for future in changes)
