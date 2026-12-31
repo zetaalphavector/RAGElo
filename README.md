@@ -468,7 +468,7 @@ experiment.compare_retrieval("keyword", "hybrid", metrics=["nDCG@10", "R@50"])
 **Documents**
 - The keys of the dictionary, such as `"keyword"`, are the names of the agents.
 - A document retrieved by both systems is evaluated only once. RAGElo compares the document ids for this. If your systems search different collections, the same id can mean two different documents. Use `NamespacedRetriever(retriever, "prefix")` to add a prefix to the ids and save yourself from the headache.
-- `run_retrievers` saves the experiment after each call to a system. If you run it again, only queries without retrieved documents are searched again. This is useful for recovering after an error, or to add another retrieval system to the mix.
+- `run_retrievers` saves the experiment after each call to a system. If you run it again, each system searches only the queries for which it has no documents yet. This is useful for recovering after an error, or to add another retrieval system to the mix.
 
 **Metrics**
 - `W/T/L` counts the queries that the second system won, tied and lost.
@@ -510,7 +510,7 @@ tournament = elo.add_agent_without_games(
 print(tournament.scores)
 ```
 
-`add_agent_without_games` plays up to 10 games, against up to 3 opponents. The games are selected by their Entropy: high entropy opponents and queries are more informative for the ranking, and are picked first. The games may also stop early if the confidence interval is small, saving some LLM calls.
+`add_agent_without_games` plays up to 10 games, against up to 3 opponents. It prefers opponents with a similar rating and few games, and queries with high entropy. These games are more informative for the ranking. The games may also stop early if the confidence interval is small, saving some LLM calls.
 
 ### 🛠️ Using a custom prompt and injecting metadata
 You can write your own prompts and use metadata in them:
