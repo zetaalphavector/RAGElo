@@ -5,9 +5,9 @@ import pytest
 from ragelo import RetrievedDocument, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.agent_rankers.elo_ranker import EloRanker
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
-from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RetrievalEvaluationAnswer
+from ragelo.types.answer_formats import Criterion, PairwiseEvaluationAnswer, RetrievalEvaluationAnswer, RubricSchema
 from ragelo.types.configurations import EloAgentRankerConfig
-from ragelo.types.evaluables import AgentAnswer, PairwiseGame
+from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
 from ragelo.types.experiment import Experiment
 from ragelo.types.formats import LLMResponseType
 
@@ -211,6 +211,40 @@ class TestEloRanker:
         elo_ranker.run_single_game(queries[0], "agent1", "agent2", first)
         assert elo_ranker.wins == {"agent1": len(experiment)}
 
+    def test_an_agent_without_games_has_all_the_values(self, elo_ranker):
+        experiment = Experiment("alone", save_on_disk=False)
+        experiment.add_query("question", query_id="q")
+        experiment.add_agent_answer("Text of new.", "new", "q")
+        result = elo_ranker.add_agent_without_games(experiment, "new", get_answer_evaluator("pairwise", Judge("new")))
+        assert (result.scores.keys(), result.std_dev) == ({"new"}, {"new": 0})
+
+    @pytest.mark.parametrize("play", ["run_single_game", "add_agent_without_games"])
+    def test_a_missing_rubric_is_generated(self, elo_ranker, experiment, play):
+        add_answers(experiment, "agent1", "agent2")
+        query, other = list(experiment)[:2]
+        n_rubrics = []
+
+        class RubricJudge(Judge):
+            async def call_async(self, input, response_schema=None):
+                if issubclass(response_schema, RubricSchema):
+                    n_rubrics.append(1)
+                    if play != "run_single_game" and other.query in input.user_message:
+                        raise TimeoutError
+                    rubric = RubricSchema(criteria=[Criterion(criterion_name="fact", short_question="?")])
+                    return LLMResponseType(raw_answer="", parsed_answer=rubric)
+                texts = ("reasoning", "agent_a_assessment", "agent_b_assessment", "winner_reasoning")
+                fact = {**dict.fromkeys(texts, ""), "winner": "A"}
+                return LLMResponseType(raw_answer="", parsed_answer=response_schema.model_validate({"fact": fact}))
+
+        evaluator = get_answer_evaluator("rubric_pairwise", RubricJudge(), rich_pairwise_output=False)
+        if play == "run_single_game":
+            elo_ranker.run_single_game(query, "agent1", "agent2", evaluator)
+            assert (elo_ranker.total_games, len(n_rubrics)) == (1, 1)
+        else:
+            elo_ranker.add_agent_without_games(experiment, "agent1", evaluator)
+            assert query.pairwise_games and not other.pairwise_games
+            assert len(n_rubrics) == len(experiment)
+
     def test_a_game_needs_two_agents(self, elo_ranker, experiment):
         add_answers(experiment, "agent1")
         judge = Judge("agent1")
@@ -227,6 +261,8 @@ class TestEloRanker:
             documents = [
                 RetrievedDocument(did="second", text="two", score=0.5),
                 RetrievedDocument(did="first", text="one", score=0.8, metadata={"page": 1}),
+                Document(qid="corpus", did="third", text="three"),
+                "only a text",
             ]
             return "Text of new.", documents
 
@@ -234,7 +270,11 @@ class TestEloRanker:
         elo_ranker.add_agent_without_games(experiment, "new", evaluator, agent_callable=ask)
 
         query = next(query for query in experiment if "new" in query.answers)
-        assert query.get_runs(["new"]) == {"new": {query.qid: {"second": 0.5, "first": 0.8}}}
+        run = query.get_runs(["new"])["new"][query.qid]
+        assert (run["second"], run["first"], len(run)) == (0.5, 0.8, 4)
+        texts = {document.text: document for document in query.retrieved_docs.values()}
+        assert {"three", "only a text"} <= texts.keys() and " " not in texts["only a text"].did
+        assert texts["three"].qid == query.qid
         document = query.retrieved_docs["first"]
         assert (document.text, document.metadata) == ("one", {"page": 1})
 
@@ -352,7 +392,8 @@ class TestEloRanker:
 
         assert result.games_played["new"] == 2
         assert "new" not in experiment["1"].answers
-        assert experiment["0"].retrieved_docs["a document"].retrieved_by == {"new": 1.0}
+        [document] = [d for d in experiment["0"].retrieved_docs.values() if d.text == "a document"]
+        assert document.retrieved_by == {"new": 1.0}
 
     def test_the_games_of_one_evaluator_are_ranked(self, experiment):
         add_answers(experiment, "agent1", "agent2")

@@ -34,7 +34,7 @@ _IMPORT_ERROR = (
 def parse_measure(metric: str | Measure) -> Measure:
     """Returns the metric with a name, such as `nDCG@10`.
 
-    Other examples are `P` and `ERR(max_rel=2)@10`. A metric object is returned as it is.
+    Other examples are `P` and `P(rel=2)@10`. A metric object is returned as it is.
 
     `ir_measures.parse_measure` does not work in Python 3.14, because it uses `ast.Num`.
     """
@@ -72,6 +72,8 @@ def _parse_params(params: str) -> dict[str, Any]:
 
 def _parse_value(value: str) -> Any:
     value = value.strip().strip("'\"")
+    if value in ("True", "False"):
+        return value == "True"
     for cast in (int, float):
         try:
             return cast(value)

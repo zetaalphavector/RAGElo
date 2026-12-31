@@ -848,6 +848,7 @@ class Experiment:
         if output_path is None:
             raise ValueError("Cannot save experiment without a save path")
         output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         if not (self.save_on_disk and self.save_path and output_path.resolve() == self.save_path.resolve()):
             results = list(self.__results())
             lines = [f"{result.model_dump_json()}\n" for result in results]

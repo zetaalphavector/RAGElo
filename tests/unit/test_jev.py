@@ -15,6 +15,7 @@ from ragelo.llm_providers import VercelJevProvider
 from ragelo.types import Document, LLMInputPrompt, PairwiseGame, Query
 from ragelo.types.answer_formats import Criterion, RDNAMEvaluationAnswer, RetrievalEvaluationAnswer
 from ragelo.types.configurations import VercelJevConfiguration
+from ragelo.types.evaluables import AgentAnswer, ChatMessage
 from ragelo.types.formats import JevResponse, LLMUsage
 from ragelo.utils import call_async_fn
 
@@ -661,6 +662,12 @@ class TestJevAnswerBatching:
         assert [len(request["state"]) for request in requests] == [3]
         scores = {agent: answer.evaluations["jev"].answer.score for agent, answer in experiment["q"].answers.items()}
         assert scores == {"poor": 0, "fair": 1, "good": 2}
+
+    def test_a_conversation_is_shown(self):
+        requests: list[dict[str, Any]] = []
+        answer = AgentAnswer(qid="q", agent="chat", conversation=[ChatMessage(sender="Agent", content="Say q=2")])
+        evaluator = get_answer_evaluator("jev", llm_provider=self.provider(requests))
+        assert evaluator.evaluate(Query(qid="q", query="capital?"), answer).answer.score == 2
 
     def test_the_games_of_a_query_share_one_request_per_answer_order(self):
         requests: list[dict[str, Any]] = []

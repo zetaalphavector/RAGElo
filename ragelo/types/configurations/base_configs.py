@@ -121,7 +121,9 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
         return v
 
     @field_validator("user_prompt", mode="after")
-    def validate_query_and_document_placeholders(cls, prompt: Template) -> Template:
+    def validate_query_and_document_placeholders(cls, prompt: Template | None) -> Template | None:
+        if prompt is None:
+            return None
         placeholders = get_placeholders(prompt)
         if "query.query" not in placeholders:
             raise ValueError("The user prompt must contain a {{query.query}} placeholder")

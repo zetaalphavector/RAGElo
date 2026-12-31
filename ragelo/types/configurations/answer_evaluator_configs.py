@@ -47,7 +47,9 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
     required_placeholders: ClassVar[set[str]] = {"query.query"}
 
     @field_validator("user_prompt", mode="after")
-    def validate_user_prompt(cls, prompt: Template) -> Template:
+    def validate_user_prompt(cls, prompt: Template | None) -> Template | None:
+        if prompt is None:
+            return None
         placeholders = {
             re.sub(r"\.(rendered_text|final_response|conversation)$", ".text", p) for p in get_placeholders(prompt)
         }

@@ -42,7 +42,6 @@ def test_two_files_with_the_same_name_keep_their_own_evaluations(tmp_path, llm_p
 def test_a_copy_contains_the_evaluations(tmp_path, llm_provider_mock):
     experiment = build(tmp_path / "one.json")
     evaluate(experiment, llm_provider_mock)
-    (tmp_path / "copy").mkdir()
     experiment.save(tmp_path / "copy" / "two.json")
 
     assert count(Experiment("saved", tmp_path / "copy" / "two.json")) == 1

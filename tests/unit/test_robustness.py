@@ -102,6 +102,31 @@ def test_two_evaluators_use_the_same_generated_rubric(llm_provider_mock):
             assert [item.criterion for item in evaluation.answer.criteria] == query.rubric
 
 
+@pytest.mark.parametrize("name", ["rubric_coverage", "rubric_pointwise", "rubric_pairwise"])
+@pytest.mark.parametrize("criterion_name", ["model_config", "model_dump", "copy"])
+def test_a_criterion_can_have_a_reserved_name(llm_provider_mock, name, criterion_name):
+    experiment = build()
+    experiment["q0"].rubric = [Criterion(criterion_name=criterion_name, short_question="?")]
+    schemas = []
+
+    def record(prompt, schema):
+        schemas.append(schema)
+        raise TimeoutError
+
+    llm_provider_mock.async_call_mocker.side_effect = record
+    get = get_retrieval_evaluator if name == "rubric_coverage" else get_answer_evaluator
+    with pytest.warns(UserWarning, match="TimeoutError"):
+        get(name, llm_provider_mock).evaluate_experiment(experiment)
+    assert f"c_{criterion_name}" in schemas[0].model_fields
+
+
+@pytest.mark.parametrize("get", [get_retrieval_evaluator, get_answer_evaluator])
+def test_a_prompt_can_be_none(llm_provider_mock, get):
+    name = "reasoner" if get is get_retrieval_evaluator else "pairwise"
+    evaluator = get(name, llm_provider_mock, user_prompt=None, system_prompt=None)
+    assert evaluator.user_prompt is not None
+
+
 def test_criteria_with_the_same_name_are_refused(llm_provider_mock):
     experiment = build()
     experiment["q0"].rubric = [Criterion(criterion_name=name, short_question="?") for name in ("is it", "is-it")]

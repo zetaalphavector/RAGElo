@@ -40,7 +40,7 @@ class JevAnswerEvaluator(JevEvaluatorMixin, BaseAnswerEvaluator[JevAnswerEvaluat
         {%- endif %}
 
         [answer]
-        {{ answer.text }}
+        {{ answer.rendered_text }}
         """)
 
     def _filter_documents(self, query: Query):

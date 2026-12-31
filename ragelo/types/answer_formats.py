@@ -235,7 +235,7 @@ class Criterion(BaseModel):
     @classmethod
     def normalize_criterion_name(cls, name: str) -> str:
         normalized = re.sub(r"\W+", "_", name.strip()).strip("_")
-        if normalized and (normalized[0].isdigit() or normalized == "reasoning"):
+        if normalized and (normalized[0].isdigit() or normalized == "reasoning" or hasattr(BaseModel, normalized)):
             normalized = f"c_{normalized}"
         if not normalized:
             raise ValueError(f"criterion_name {name!r} has no alphanumeric characters to build an identifier from")

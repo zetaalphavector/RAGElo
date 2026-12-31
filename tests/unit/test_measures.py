@@ -16,6 +16,7 @@ class TestParseMeasure:
             "AP(rel=2)@100",
             "alpha_nDCG@20",
             "StRecall@50",
+            "P(judged_only=True)@2",
         ],
     )
     def test_resolves_measure_strings_without_the_ast_based_parser(self, metric):

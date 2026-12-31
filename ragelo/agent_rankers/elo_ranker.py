@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import math
 import random
@@ -145,6 +146,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             if experiment:
                 experiment.save()
 
+        await answer_evaluator._prepare_query(query)
         evaluation = await self.__play(query, agent_a, agent_b, answer_evaluator, experiment)
         if experiment is not None:
             self.__calculate_ratings(experiment, answer_evaluator.name)
@@ -196,6 +198,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
     def add_new_agent(self, agent: str):
         """Initialize scores and counters for a new agent."""
         self.agents_scores[agent] = self.initial_score
+        self.std_dev[agent] = 0.0
         self.games_played[agent] = 0
         self.wins[agent] = 0
         self.losses[agent] = 0
@@ -289,10 +292,17 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if agent_callable:
             await self.__add_missing_answers(experiment, [query for query, _ in games], new_agent, agent_callable)
             games = [(query, opponent) for query, opponent in games if new_agent in query.answers]
-        if retrieval_evaluator:
-            for query in {query.qid: query for query, _ in games}.values():
+        not_ready = set()
+        for query in {query.qid: query for query, _ in games}.values():
+            if retrieval_evaluator:
                 await retrieval_evaluator.evaluate_all_evaluables_async(query)
-            experiment.save()
+            try:
+                await answer_evaluator._prepare_query(query)
+            except Exception as error:  # noqa: BLE001
+                logger.warning(f"No games are played for query {query.qid}: {describe_exception(error)}")
+                not_ready.add(query.qid)
+        games = [(query, opponent) for query, opponent in games if query.qid not in not_ready]
+        experiment.save()
 
         semaphore = asyncio.Semaphore(answer_evaluator.config.n_threads)
         with get_pbar(len(games), self.config.rich_print, desc="Playing games") as pbar:
@@ -342,8 +352,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 if isinstance(document, RetrievedDocument):
                     score = document.score
                     document = Document(qid=query.qid, **document.model_dump(exclude={"score"}))
-                elif not isinstance(document, Document):
-                    document = Document(qid=query.qid, did=str(document), text=str(document))
+                elif isinstance(document, Document):
+                    document = document.model_copy(update={"qid": query.qid})
+                else:
+                    did = hashlib.sha256(str(document).encode()).hexdigest()[:12]
+                    document = Document(qid=query.qid, did=did, text=str(document))
                 experiment.add_retrieved_doc(document, query.qid, score=score, agent=agent, exist_ok=True)
             experiment.add_agent_answer(AgentAnswer(qid=query.qid, agent=agent, text=str(text)))
 
