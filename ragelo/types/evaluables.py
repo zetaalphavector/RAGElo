@@ -2,10 +2,9 @@ from __future__ import annotations
 
 import logging
 import warnings
-from typing import Any, Generic
+from typing import Any, Generic, Self
 
 from pydantic import BaseModel, computed_field, field_validator, model_validator
-from typing_extensions import Self
 
 from ragelo.types.results import AnswerEvaluatorResult, PairwiseGameEvaluatorResult, RetrievalEvaluatorResult, T_Result
 

@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import re
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Protocol, Self, runtime_checkable
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 from pydantic.json_schema import SkipJsonSchema
-from typing_extensions import Self
 
 PairwiseWinner = Literal["A", "B", "C"]
 PairwiseCriterionWinner = Literal["A", "B", "C", "D"]

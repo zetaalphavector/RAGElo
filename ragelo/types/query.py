@@ -6,10 +6,9 @@ import logging
 import math
 import warnings
 from collections.abc import Iterator, Sequence
-from typing import Any
+from typing import Any, Self
 
 from pydantic import BaseModel, PrivateAttr, field_validator
-from typing_extensions import Self
 
 from ragelo.types.answer_formats import Criterion, GradedJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame

@@ -395,11 +395,10 @@ def get_answer_evaluator(
         **kwargs: The options of the evaluator. If `llm_provider` is a name, also the options of the provider, such
             as `model`.
     """
-    if evaluator_name is None:
-        # get the name from the config
-        if config is None:
-            raise ValueError("Either the evaluator_name or a config object must be provided")
+    if evaluator_name is None and config is not None:
         evaluator_name = config.evaluator_name
+    if evaluator_name is None:
+        raise ValueError("Either the evaluator_name or a config object must be provided")
     return AnswerEvaluatorFactory.create(
         AnswerEvaluatorTypes(evaluator_name),
         llm_provider=llm_provider,

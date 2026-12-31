@@ -1,10 +1,7 @@
-from enum import Enum
+import enum
 
 
-class StrEnum(str, Enum):
-    def __str__(self):
-        return self.value
-
+class StrEnum(enum.StrEnum):
     @classmethod
     def _missing_(cls, value):
         raise ValueError(f"{value!r} is not one of the {cls.__name__}: {', '.join(cls)}")
