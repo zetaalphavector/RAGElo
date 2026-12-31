@@ -266,6 +266,58 @@ def test_another_model_leads_to_a_new_verdict(experiment, name):
     assert all("second" in verdict for verdict in verdicts(experiment, "0"))
 
 
+def replace_answer(experiment: Experiment) -> None:
+    experiment.add_agent_answer("A new answer.", "agent1", "0", force=True)
+
+
+def replace_answer_in_query(experiment: Experiment) -> None:
+    experiment["0"].add_agent_answer(AgentAnswer(qid="0", agent="agent1", text="A new answer."), force=True)
+    experiment.save()
+
+
+def replace_document(experiment: Experiment) -> None:
+    experiment.add_retrieved_doc("A new text.", "0", "0", force=True)
+
+
+def replace_query(experiment: Experiment) -> None:
+    replacement = Query(qid="0", query="A new question?")
+    for answer in experiment["0"].answers.values():
+        replacement.add_agent_answer(AgentAnswer(qid="0", agent=answer.agent, text="A new answer."))
+    experiment.add_query(replacement, force=True)
+
+
+@pytest.mark.parametrize("replace", [replace_answer, replace_answer_in_query, replace_document, replace_query])
+def test_the_evaluations_of_a_replaced_item_are_gone_after_a_reload(experiment_config, replace):
+    experiment = Experiment(**experiment_config)
+    for verdict in ("first", "second"):
+        for name in ("reasoner", "custom_prompt", "pairwise"):
+            make_evaluator(name, Judge(verdict), force=True).evaluate_experiment(experiment)
+    n_evaluations = len(experiment.get_results())
+
+    replace(experiment)
+    reopened = Experiment(**experiment_config)
+
+    assert reopened.get_results() == experiment.get_results()
+    assert 0 < len(reopened.get_results()) < n_evaluations
+    for name in ("reasoner", "custom_prompt", "pairwise"):
+        make_evaluator(name, Judge("third")).evaluate_experiment(reopened)
+    assert Experiment(**experiment_config).get_results() == reopened.get_results()
+
+
+def test_a_new_evaluation_survives_the_save_after_a_replacement(experiment_config):
+    experiment = Experiment(**experiment_config)
+    make_evaluator("custom_prompt", Judge("first")).evaluate_experiment(experiment)
+    query = experiment["0"]
+    make_evaluator("custom_prompt", Judge("not saved yet"), force=True).evaluate_all_evaluables(query)
+    query.add_agent_answer(AgentAnswer(qid="0", agent="agent1", text="A new answer."), force=True)
+    make_evaluator("custom_prompt", Judge("second")).evaluate_all_evaluables(query)
+    experiment.save()
+
+    reopened = Experiment(**experiment_config)
+    assert "second" in reopened["0"].answers["agent1"].evaluations["custom_prompt"].answer.model_dump_json()
+    assert verdicts(reopened, "0") == verdicts(experiment, "0")
+
+
 @pytest.mark.parametrize("name", ["rubric_pointwise", "pairwise"])
 def test_an_answer_replaced_before_a_reload_is_evaluated_again(experiment_config, name):
     experiment = Experiment(**experiment_config)

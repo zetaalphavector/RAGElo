@@ -42,6 +42,7 @@ class Query(BaseModel):
     answers: dict[str, AgentAnswer] = {}
     pairwise_games: dict[str, PairwiseGame] = {}
     _unsaved_results: list[EvaluatorResult] = PrivateAttr(default_factory=list)
+    _replaced_ids: set[tuple[str, str]] = PrivateAttr(default_factory=set)
 
     @property
     def rubric_fingerprint(self) -> str | None:
@@ -129,6 +130,7 @@ class Query(BaseModel):
         elif force and (stored is doc or (stored.text, stored.metadata) != (doc.text, doc.metadata)):
             kept = {"evaluations": {}, "retrieved_by": dict(stored.retrieved_by)}
             stored = self.retrieved_docs[doc.did] = doc.model_copy(update=kept, deep=True)
+            self.__discard_results("did", doc.did)
         elif not force and not exist_ok and stored.text != doc.text:
             logger.warning(
                 f"Query {self.qid} already has a document {doc.did} with a different text. The new text is ignored. "
@@ -168,13 +170,23 @@ class Query(BaseModel):
             self.answers[agent] = answer
         elif is_outdated(stored):
             self.answers[agent] = answer.model_copy(update={"evaluations": {}}, deep=True)
+            self.__discard_results("agent", agent)
         for game in self.pairwise_games.values():
             for side in ("agent_a_answer", "agent_b_answer"):
                 held = getattr(game, side)
                 if held.agent == agent and is_outdated(held):
                     setattr(game, side, self.answers[agent])
                     game.evaluations = {}
+                    self.__discard_results("game_id", game.game_id)
         return True
+
+    def __discard_results(self, field: str, value: str) -> None:
+        """Marks the results of a replaced document, answer or game.
+
+        The next save of the experiment removes them from the results file.
+        """
+        self._replaced_ids.add((field, value))
+        self._unsaved_results = [result for result in self._unsaved_results if getattr(result, field, None) != value]
 
     def get_pairwise_game(self, agent_a: str, agent_b: str) -> PairwiseGame | None:
         sorted_agents = sorted([agent_a, agent_b])

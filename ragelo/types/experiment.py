@@ -7,7 +7,7 @@ import logging
 import os
 import warnings
 from collections import defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Self
 
@@ -192,6 +192,8 @@ class Experiment:
                     f'Replacing query "{query_id}" with force=True discards {accumulated} retrieved '
                     "documents, answers and games, and every evaluation on them. Omit force to keep them."
                 )
+            if stored is not query_obj:
+                query_obj._replaced_ids.add(("qid", query_id))
         self.queries[query_id] = query_obj
         if should_save:
             self.save()
@@ -417,7 +419,7 @@ class Experiment:
             evaluable = eval_tuple[1]
             added = self.queries[qid].add_evaluation(evaluable, evaluation, force=force, exist_ok=exist_ok)
             if added and should_save:
-                self.__save_unsaved_results(self.queries[qid])
+                self.__save_unsaved_results([self.queries[qid]])
         if not added:
             return
         if should_save:
@@ -783,8 +785,7 @@ class Experiment:
         Args:
             output_path: The file to write. Defaults to `save_path`.
         """
-        for query in self:
-            self.__save_unsaved_results(query)
+        self.__save_unsaved_results(self)
         if not self.save_on_disk and output_path is None:
             return
         output_path = output_path or self.save_path
@@ -816,15 +817,42 @@ class Experiment:
         output_dict["experiment_name"] = self.experiment_name
         output_dict["elo_tournaments"] = [tournament.model_dump() for tournament in self.elo_tournaments]
 
-        temp_path = output_path.with_name(f"{output_path.name}.tmp")
-        with temp_path.open("w") as f:
-            json.dump(output_dict, f, indent=4, ensure_ascii=False)
-        temp_path.replace(output_path)
+        self.__write_file(output_path, [json.dumps(output_dict, indent=4, ensure_ascii=False)])
 
-    def __save_unsaved_results(self, query: Query):
-        while query._unsaved_results:
-            self.save_result(query._unsaved_results[0])
-            query._unsaved_results.pop(0)
+    def __save_unsaved_results(self, queries: Iterable[Query]) -> None:
+        self.__remove_replaced_results(queries)
+        for query in queries:
+            while query._unsaved_results:
+                self.save_result(query._unsaved_results[0])
+                query._unsaved_results.pop(0)
+
+    def __remove_replaced_results(self, queries: Iterable[Query]) -> None:
+        """Removes the results of replaced documents, answers and games from the results file."""
+        replaced = {query.qid: query._replaced_ids for query in queries if query._replaced_ids}
+        if not replaced:
+            return
+
+        def is_replaced(line: str) -> bool:
+            try:
+                result = json.loads(line)
+            except json.JSONDecodeError:
+                return False
+            return any(result.get(field) == value for field, value in replaced.get(result.get("qid"), ()))
+
+        if self.save_on_disk and self.evaluations_cache_path:
+            with self.evaluations_cache_path.open() as f:
+                kept = [line for line in f if not is_replaced(line)]
+            self.__write_file(self.evaluations_cache_path, kept)
+        for qid in replaced:
+            self.queries[qid]._replaced_ids = set()
+
+    @staticmethod
+    def __write_file(path: Path, lines: Iterable[str]) -> None:
+        """Replaces a file in one step."""
+        temp_path = path.with_name(f"{path.name}.tmp")
+        with temp_path.open("w") as f:
+            f.writelines(lines)
+        temp_path.replace(path)
 
     def save_result(self, result: EvaluatorResult | EloTournamentResult):
         """Appends one result to the evaluations file.

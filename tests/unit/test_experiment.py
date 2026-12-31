@@ -444,7 +444,7 @@ class TestExperiment:
         experiment.save()
         good = save_path.read_text()
 
-        mocker.patch("json.dump", side_effect=OSError("disk full"))
+        mocker.patch("pathlib.Path.replace", side_effect=OSError("disk full"))
         with pytest.raises(OSError):
             experiment.save()
 
