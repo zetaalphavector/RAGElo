@@ -159,7 +159,9 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, ContextConfigMixin, BaseAnswe
         default=False, description="Add a criterion for how much of the evidence is in the answer."
     )
     citation_quality: bool = Field(
-        default=False, description="Add a criterion for how well the answer cites its sources."
+        default=False,
+        description="Add a criterion for how well the answer cites its sources. The judge sees "
+        "the texts of all the retrieved documents, also without `include_raw_documents`.",
     )
     evidence_snippets: dict[str, list[str]] | None = Field(
         default=None,

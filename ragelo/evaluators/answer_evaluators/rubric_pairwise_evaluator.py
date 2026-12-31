@@ -253,9 +253,10 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
 
         if self.config.citation_quality:
-            relevant_doc_ids = list(query.retrieved_docs.keys())
-            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, relevant_doc_ids)
-            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, relevant_doc_ids)
+            documents = list(query.retrieved_docs.values())
+            max_chars = self.config.max_context_chars
+            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, documents, max_chars)
+            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, documents, max_chars)
             updates["citation_quality_a"] = cq_a
             updates["citation_quality_b"] = cq_b
             score_a = citation_quality_score(cq_a)

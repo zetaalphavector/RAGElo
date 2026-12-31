@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.types.answer_formats import (
     CitationExcerptEvaluation,
     CitationQualityResult,
@@ -13,6 +14,7 @@ from ragelo.types.answer_formats import (
     EvidenceRecallSchema,
     EvidenceSnippetEvaluation,
 )
+from ragelo.types.evaluables import Document
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.utils import string_to_template, warn_once
 
@@ -54,10 +56,11 @@ CITATION_QUALITY_SYSTEM_PROMPT = string_to_template(
     3. Identify all citations in the report.
     4. For each citation, determine whether it includes a relevant excerpt or quote from the source.
 
-    The following document IDs are considered relevant sources:
-    {% for doc_id in relevant_doc_ids %}
-    - {{ doc_id }}
-    {% endfor %}
+    {% if has_documents %}
+    The documents in the context are the relevant sources. The answer can cite a document by its id, its title or its number.
+    If an answer cites one of these documents, its excerpt only counts if the document contains it, or says the same in other words.
+    An excerpt that the document does not contain, or that contradicts the document, is not a relevant excerpt.
+    {% endif %}
     """
 )
 
@@ -117,11 +120,13 @@ async def evaluate_evidence_recall(
 async def evaluate_citation_quality(
     llm_provider: BaseLLMProvider,
     answer_text: str,
-    relevant_doc_ids: list[str],
+    documents: list[Document],
+    max_context_chars: int,
 ) -> CitationQualityResult:
-    system_prompt = CITATION_QUALITY_SYSTEM_PROMPT.render(relevant_doc_ids=relevant_doc_ids)
+    system_prompt = CITATION_QUALITY_SYSTEM_PROMPT.render(has_documents=bool(documents))
     user_prompt = CITATION_QUALITY_USER_PROMPT.render(answer_text=answer_text)
     llm_input = LLMInputPrompt(system_prompt=system_prompt, user_message=user_prompt)
+    llm_input = add_context(llm_input, documents, {}, max_context_chars)
     llm_response = await llm_provider.call_async(llm_input, response_schema=CitationQualitySchema)
 
     claims: list[ClaimEvaluation] = llm_response.parsed_answer.claims

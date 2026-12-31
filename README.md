@@ -373,7 +373,7 @@ pointwise = get_answer_evaluator(
 )
 ```
 
-The LLM finds the claims and the citations in the answer. RAGElo then calculates two ratios: the claims that have a citation, and the citations that have an excerpt. The score is the average of the two. The judge does not see the text of the documents here, so an excerpt that is wrong also counts.
+The LLM finds the claims and the citations in the answer. RAGElo then calculates two ratios: the claims that have a citation, and the citations that have an excerpt. The score is the average of the two. The judge sees the text of all the retrieved documents, so an excerpt only counts if the cited document contains it. `max_context_chars` limits how much text the judge sees.
 
 ### 💬 Evaluating multi-turn conversations
 

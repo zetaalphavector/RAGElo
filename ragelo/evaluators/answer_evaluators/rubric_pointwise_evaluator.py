@@ -175,7 +175,10 @@ class RubricPointwiseEvaluator(
 
         if self.config.citation_quality:
             citation_quality_result = await evaluate_citation_quality(
-                self.llm_provider, evaluable.final_response, list(query.retrieved_docs.keys())
+                self.llm_provider,
+                evaluable.final_response,
+                list(query.retrieved_docs.values()),
+                self.config.max_context_chars,
             )
             criteria.append(
                 CriterionEvaluationPointwise(

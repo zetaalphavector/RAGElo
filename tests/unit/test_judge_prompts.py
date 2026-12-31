@@ -5,7 +5,12 @@ import pytest
 
 from ragelo import AgentAnswer, Criterion, Document, Query, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.evaluators.answer_evaluators.builtin_criteria import evaluate_evidence_recall
-from ragelo.types.answer_formats import EvidenceRecallSchema, NumberedSnippetEvaluation, RetrievalEvaluationAnswer
+from ragelo.types.answer_formats import (
+    CitationQualitySchema,
+    EvidenceRecallSchema,
+    NumberedSnippetEvaluation,
+    RetrievalEvaluationAnswer,
+)
 from ragelo.types.configurations.retrieval_evaluator_configs import FewShotExample
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.results import RetrievalEvaluatorResult
@@ -126,6 +131,36 @@ def test_the_built_in_criteria_follow_the_documents(llm_provider_mock, query, na
     assert evaluate() == (["one", "citation_quality"], False)
     query.add_retrieved_doc(Document(qid="q", did="d", text="text"))
     assert evaluate() == (["one", "evidence_recall", "citation_quality"], True)
+    assert evaluate() == (["one", "evidence_recall", "citation_quality"], False)
+
+
+@pytest.mark.parametrize("name", ["rubric_pointwise", "rubric_pairwise"])
+def test_the_citation_judge_sees_the_documents(llm_provider_mock, query, name):
+    query.retrieved_docs = {}
+    query.rubric = [Criterion(criterion_name="one", short_question="?")]
+    query.add_retrieved_doc(Document(qid="q", did="d7", text="blue " * 100))
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
+
+    def get_citation_prompts(**options):
+        llm_provider_mock.async_call_mocker.reset_mock()
+        if name == "rubric_pairwise":
+            options["rich_pairwise_output"] = False
+        evaluator = get_answer_evaluator(name, llm_provider_mock, citation_quality=True, **options)
+        assert evaluator.evaluate_all_evaluables(query) == []
+        calls = [call.args for call in llm_provider_mock.async_call_mocker.call_args_list]
+        return [prompt.user_message for prompt, schema in calls if schema is CitationQualitySchema]
+
+    prompts = get_citation_prompts()
+    assert len(prompts) == 2
+    assert all("[Document 1] | d7\n| " + "blue " * 100 in prompt for prompt in prompts)
+    assert get_citation_prompts() == []
+
+    prompts = get_citation_prompts(max_context_chars=50)
+    assert len(prompts) == 2 and all("characters cut here" in prompt for prompt in prompts)
+
+    query.add_retrieved_doc(Document(qid="q", did="d7", text="red"), force=True)
+    prompts = get_citation_prompts()
+    assert len(prompts) == 2 and all("| red" in prompt for prompt in prompts)
 
 
 @pytest.mark.parametrize("name", ["rubric_pointwise", "rubric_pairwise"])
