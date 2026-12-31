@@ -4,7 +4,6 @@ from ragelo import Experiment, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.cli.args import config_command
 from ragelo.cli.utils import get_cli_llm_provider, get_path
 from ragelo.logger import configure_logging
-from ragelo.types import AnswerEvaluatorTypes
 from ragelo.types.configurations.cli_configs import CLIPairwiseDomainExpertEvaluatorConfig, CLIPairwiseEvaluatorConfig
 from ragelo.types.types import RetrievalEvaluatorTypes
 
@@ -53,7 +52,7 @@ def pairwise(config: CLIPairwiseEvaluatorConfig):
         config.include_relevance_score = False
         config.include_raw_documents = True
 
-    evaluator = get_answer_evaluator(AnswerEvaluatorTypes.PAIRWISE, config=config, llm_provider=llm_provider)
+    evaluator = get_answer_evaluator(config=config, llm_provider=llm_provider)
     evaluator.evaluate_experiment(experiment)
     experiment.save(output_file)
 
@@ -95,6 +94,6 @@ def expert_pairwise(config: CLIPairwiseDomainExpertEvaluatorConfig):
         reasoner_evaluator.evaluate_experiment(experiment)
         config.include_relevance_score = True
 
-    evaluator = get_answer_evaluator(AnswerEvaluatorTypes.PAIRWISE, config=config, llm_provider=llm_provider)
+    evaluator = get_answer_evaluator(config=config, llm_provider=llm_provider)
     evaluator.evaluate_experiment(experiment)
     experiment.save(output_file)

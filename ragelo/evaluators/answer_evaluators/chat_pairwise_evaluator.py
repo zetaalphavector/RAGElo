@@ -2,7 +2,7 @@
 
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory
 from ragelo.evaluators.answer_evaluators.pairwise_evaluator import PairwiseAnswerEvaluator
-from ragelo.types.configurations import PairwiseEvaluatorConfig
+from ragelo.types.configurations import ChatPairwiseEvaluatorConfig
 from ragelo.types.evaluables import PairwiseGame
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.types.query import Query
@@ -16,7 +16,7 @@ class ChatPairwiseEvaluator(PairwiseAnswerEvaluator):
     of an answer.
     """
 
-    config: PairwiseEvaluatorConfig
+    config: ChatPairwiseEvaluatorConfig
 
     system_prompt = string_to_template("""
         Please act as an impartial judge and evaluate the quality of the responses provided by two AI assistants tasked to answer the question of a user, based on a set of documents retrieved by a search engine that may or may not be relevant to the question.

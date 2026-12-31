@@ -5,6 +5,8 @@ import typer
 from typer.testing import CliRunner
 
 from ragelo.cli.cli import app
+from ragelo.llm_providers.base_llm_provider import LLMProviderFactory
+from ragelo.types.types import LLMProviderTypes
 
 runner = CliRunner()
 
@@ -251,6 +253,26 @@ def test_run_rdnam_retrieval_cli(mock_llm_provider_factory):
     assert not Path(f"ragelo_cache/{experiment_name}.json").exists()
 
     _cleanup_files(output_file, results_file)
+
+
+def test_the_expert_pairwise_command_uses_the_expert_prompt(mock_llm_provider_factory, monkeypatch, tmp_path):
+    provider_class = LLMProviderFactory.registry[LLMProviderTypes.OPENAI]
+    system_prompts = []
+    answer = provider_class.call_async
+
+    async def record_prompt(self, input, response_schema=None):
+        system_prompts.append(input.system_prompt)
+        return await answer(self, input, response_schema)
+
+    monkeypatch.setattr(provider_class, "call_async", record_prompt)
+    files = [QUERIES_PATH, DOCUMENTS_PATH, ANSWERS_PATH]
+    options = ["--expert-in", "Healthcare", "--data-dir", str(tmp_path), "--output-file", "experiment.json"]
+
+    result = runner.invoke(app, ["answer-evaluator", "expert-pairwise", *files, *options], env=ENV)
+
+    assert result.exit_code == 0
+    assert system_prompts
+    assert all("domain expert in Healthcare" in prompt for prompt in system_prompts)
 
 
 def test_run_expert_pairwise_cli(mock_llm_provider_factory):

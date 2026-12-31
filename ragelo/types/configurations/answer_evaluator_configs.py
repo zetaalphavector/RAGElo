@@ -73,6 +73,10 @@ class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
         return prompt
 
 
+class ChatPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
+    evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.CHAT_PAIRWISE
+
+
 class JevAnswerEvaluatorConfig(BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.JEV
     answer_grades: list[str] = Field(

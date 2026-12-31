@@ -4,8 +4,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from ragelo.llm_providers.base_llm_provider import (BaseLLMProvider,
-                                                    LLMProviderFactory)
+from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, LLMProviderFactory
 from ragelo.types import LLMInputPrompt, LLMResponseType
 from ragelo.types.configurations import InstructorConfiguration
 from ragelo.types.formats import LLMUsage
