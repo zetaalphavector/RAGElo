@@ -38,7 +38,7 @@ class JevProvider(BaseLLMProvider):
 
     def __init__(self, config: JevConfiguration, client: Any = None) -> None:
         super().__init__(config, client)
-        self.__waiting: dict[str, _Batch] = {}
+        self.__waiting: dict[tuple[asyncio.AbstractEventLoop, str], _Batch] = {}
 
     @abstractmethod
     async def _request(self, state: JevState, questions: JevQuestions) -> LLMResponseType[JevResponse]:
@@ -49,7 +49,7 @@ class JevProvider(BaseLLMProvider):
         if input.batch_key is None or self.config.batch_size < 2:
             return await self._request(self._state(input), self._questions(input))  # type: ignore[return-value]
         loop = asyncio.get_running_loop()
-        key = input.batch_key
+        key = (loop, input.batch_key)
         batch = self.__waiting.setdefault(key, _Batch())
         future: asyncio.Future[LLMResponseType[JevResponse]] = loop.create_future()
         batch.prompts.append(input)
@@ -60,7 +60,7 @@ class JevProvider(BaseLLMProvider):
             self.__send(key)
         return await future  # type: ignore[return-value]
 
-    def __send(self, key: str) -> None:
+    def __send(self, key: tuple[asyncio.AbstractEventLoop, str]) -> None:
         batch = self.__waiting.pop(key, None)
         if batch is None:
             return

@@ -126,3 +126,13 @@ def test_a_run_file_decides_the_query_of_a_document(experiment, tmp_path):
 
     assert experiment.get_runs() == {"a": {"q0": {"d": 9}, "q1": {"d": 6}}, "b": {"q0": {"e": 7}}}
     assert json.dumps(experiment["q1"].retrieved_docs["d"].metadata) == '{"url": "d"}'
+
+
+def test_equal_scores_keep_the_order_of_the_retriever(experiment):
+    first, second = ("x", "x", 1.0), ("y", "y", 1.0)
+    experiment.run_retrievers({"one": ListRetriever(first, second), "two": ListRetriever(second, first)}, top_k=2)
+
+    runs = experiment.get_runs()
+
+    assert runs["one"]["q0"]["x"] > runs["one"]["q0"]["y"] == pytest.approx(1)
+    assert runs["two"]["q0"]["y"] > runs["two"]["q0"]["x"] == pytest.approx(1)

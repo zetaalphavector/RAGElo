@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -416,3 +417,16 @@ def test_the_pairwise_commands_follow_their_options(
         ("is the capital of" in game.partition("[Reference Documents]")[2].partition("[The Start")[0]) is has_documents
         for game in games
     )
+
+
+def test_force_only_replaces_the_evaluations_of_the_chosen_evaluator(mock_llm_provider_factory, tmp_path):
+    shutil.copytree("tests/data", tmp_path / "data")
+    options = ["--data-dir", str(tmp_path / "data"), "--output-file", "out.json"]
+
+    for command in (["rdnam"], ["reasoner"], ["reasoner", "--force"]):
+        result = runner.invoke(app, ["retrieval-evaluator", *command, *options], env={"OPENAI_API_KEY": "key"})
+        assert result.exit_code == 0, result.output
+
+    lines = (tmp_path / "data" / "out_results.jsonl").read_text().splitlines()
+    names = [json.loads(line)["evaluator_name"] for line in lines]
+    assert names == ["RDNAM"] * 4 + ["reasoner"] * 8

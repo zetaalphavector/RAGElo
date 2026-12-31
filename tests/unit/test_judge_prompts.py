@@ -110,8 +110,10 @@ def test_evidence_recall_checks_the_text_of_the_documents(llm_provider_mock, con
         assert prompt.endswith(f"answer of {agent}")
 
 
-def test_evidence_that_the_judge_skips_is_missing(llm_provider_mock, caplog):
-    checked = EvidenceRecallSchema(evaluations=[EvidenceSnippetEvaluation(snippet="one", reasoning="r", present=True)])
+@pytest.mark.parametrize("times", [1, 2])
+def test_evidence_that_the_judge_skips_is_missing(llm_provider_mock, caplog, times):
+    evaluation = EvidenceSnippetEvaluation(snippet="one", reasoning="r", present=True)
+    checked = EvidenceRecallSchema(evaluations=[evaluation] * times)
     llm_provider_mock.async_call_mocker.side_effect = [LLMResponseType(raw_answer="", parsed_answer=checked)]
 
     result = asyncio.run(evaluate_evidence_recall(llm_provider_mock, "answer", ["one", "two"]))

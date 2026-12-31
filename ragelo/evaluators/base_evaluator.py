@@ -162,8 +162,8 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
         async def evaluate_and_store(pair: tuple[Query, Evaluable]) -> None:
             async with semaphore:
-                prompts = self._build_prompts(*pair)
                 try:
+                    prompts = self._build_prompts(*pair)
                     result = await self.__evaluate(*pair, prompts)
                 except Exception as error:  # noqa: BLE001
                     result = self._build_result(*pair, exception=describe_exception(error))
@@ -261,14 +261,18 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> T_Result | None:
         """Returns the stored evaluation if it is current.
 
-        An evaluation without a fingerprint comes from an older version and counts as current.
+        An evaluation without a fingerprint comes from an older version and counts as current. If the prompt cannot be
+        built, the stored evaluation is not current. The error is raised when the item is evaluated.
         """
         stored = evaluable.evaluations.get(self.name)
         if self.config.force or stored is None or stored.failed:
             return None
         if stored.fingerprint is None:
             return stored
-        prompts = self._build_prompts(query, evaluable)
+        try:
+            prompts = self._build_prompts(query, evaluable)
+        except Exception:  # noqa: BLE001
+            return None
         return stored if stored.fingerprint == self._compute_fingerprint(query, prompts) else None
 
     def _compute_fingerprint(self, query: Query, prompts: list[LLMInputPrompt]) -> str:

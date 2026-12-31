@@ -160,7 +160,8 @@ class Query(BaseModel):
 
         Args:
             doc: The document.
-            score: The score of the document from the agent. The score of the n-th document without one is 1/n.
+            score: The score of the document from the agent. The score of the n-th document without one is 1/n. If another
+                document of the agent has the same score, the new one gets a slightly lower score.
             agent: The agent that retrieved the document.
             force: Whether to replace the text and the metadata of the stored document. The new document starts
                 without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
@@ -180,9 +181,12 @@ class Query(BaseModel):
             )
         stored.retrieved_by.update(doc.retrieved_by)
         if agent is not None:
+            others = [document for document in self.retrieved_docs.values() if document is not stored]
+            used_scores = {document.retrieved_by[agent] for document in others if agent in document.retrieved_by}
             if score is None:
-                rank = 1 + sum(agent in document.retrieved_by for document in self.retrieved_docs.values())
-                score = stored.retrieved_by.get(agent, 1 / rank)
+                score = stored.retrieved_by.get(agent, 1 / (1 + len(used_scores)))
+            while score in used_scores and math.isfinite(score):
+                score = math.nextafter(score, -math.inf)
             stored.add_retrieved_by(agent, score, force)
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:

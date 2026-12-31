@@ -11,7 +11,6 @@ from ragelo.types.answer_formats import (
     Criterion,
     EvidenceRecallResult,
     EvidenceRecallSchema,
-    EvidenceSnippetEvaluation,
 )
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.utils import string_to_template
@@ -101,7 +100,9 @@ async def evaluate_evidence_recall(
     llm_input = LLMInputPrompt(system_prompt=system_prompt, user_message=user_prompt)
     llm_response = await llm_provider.call_async(llm_input, response_schema=EvidenceRecallSchema)
 
-    evaluations: list[EvidenceSnippetEvaluation] = llm_response.parsed_answer.evaluations
+    evaluations = list(
+        {evaluation.snippet: evaluation for evaluation in llm_response.parsed_answer.evaluations}.values()
+    )
     if len(evaluations) != len(snippets):
         logger.warning(
             f"The judge checked {len(evaluations)} of {len(snippets)} evidence snippets. The others count as missing."

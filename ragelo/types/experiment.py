@@ -449,6 +449,8 @@ class Experiment:
                 raise ValueError(f"Query {qid} not found in queries")
             evaluable = eval_tuple[1]
             added = self.queries[qid].add_evaluation(evaluable, evaluation, force=force, exist_ok=exist_ok)
+            if added:
+                self.__saved_results.pop(id(evaluation), None)
             if added and should_save:
                 self.__save_new_results([self.queries[qid]])
         if not added:
@@ -661,7 +663,7 @@ class Experiment:
 
     @staticmethod
     def __get_file_name(agent: str) -> str:
-        return re.sub(r'[\\/:*?"<>|]', lambda match: quote(match[0], safe=""), agent)
+        return re.sub(r'[\\/:*?"<>|%]', lambda match: quote(match[0], safe=""), agent)
 
     def get_runs(
         self,
@@ -1059,8 +1061,7 @@ class Experiment:
             )
             for row, _ in rows:
                 qid = row["qid"] or row["query"]
-                if qid not in self.queries:
-                    self.add_query(row["query"], qid, should_save=False)
+                self.add_query(row["query"], qid, should_save=False)
                 self.add_agent_answer(row["answer"], Path(file_path).stem, qid, should_save=False)
                 added_rows += 1
         if added_rows > 0:

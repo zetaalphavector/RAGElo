@@ -140,11 +140,13 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
     def __add_result(
         self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None
     ) -> None:
-        """Stores the result of a game and updates the ratings."""
+        """Stores the result of a game. Updates the ratings if the result is new."""
         agent_a, agent_b, winner = evaluation.agent_a, evaluation.agent_b, evaluation.winner
         assert winner is not None
-        self.__count_game(agent_a, agent_b, winner)
-        self.update_rankings(agent_a, agent_b, self.score_map[winner])
+        if (query.qid, agent_a, agent_b, winner) not in self.evaluations:
+            self.evaluations.append((query.qid, agent_a, agent_b, winner))
+            self.__count_game(agent_a, agent_b, winner)
+            self.update_rankings(agent_a, agent_b, self.score_map[winner])
         game = self.__get_game(query, agent_a, agent_b)
         if experiment is None:
             query.add_evaluation(game, evaluation, exist_ok=True, force=True)
@@ -191,9 +193,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         opp_uncert = 1.0 / math.sqrt(self.games_played.get(opponent, 0) + 1)
         return (p * (1.0 - p)) * opp_uncert
 
-    def _question_entropy_scores(self) -> dict[str, float]:
+    def _question_entropy_scores(self, games: list[tuple[str, str, str, str]]) -> dict[str, float]:
         per_q_counts: dict[str, dict[str, int]] = {}
-        for qid, _a, _b, w in self.evaluations:
+        for qid, _a, _b, w in games:
             d = per_q_counts.setdefault(qid, {"A": 0, "B": 0, "C": 0})
             if w in d:
                 d[w] += 1
@@ -274,8 +276,8 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 total_tournaments=0,
             )
 
-        self.evaluations = self._flatten_evaluations(experiment, answer_evaluator.name)
-        games = self.__choose_games(queries, sorted(opponents), self.agents_scores[new_agent])
+        entropy = self._question_entropy_scores(self._flatten_evaluations(experiment, answer_evaluator.name))
+        games = self.__choose_games(queries, sorted(opponents), entropy, self.agents_scores[new_agent])
         if agent_callable:
             await self.__add_missing_answers(experiment, [query for query, _ in games], new_agent, agent_callable)
             games = [(query, opponent) for query, opponent in games if new_agent in query.answers]
@@ -303,10 +305,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         experiment.add_evaluation(None, result, should_print=self.config.show_results)
         return result
 
-    def __choose_games(self, queries: list[Query], opponents: list[str], rating: float) -> list[tuple[Query, str]]:
+    def __choose_games(
+        self, queries: list[Query], opponents: list[str], entropy: dict[str, float], rating: float
+    ) -> list[tuple[Query, str]]:
         """Returns up to 10 games against the 3 most informative opponents."""
         opponents.sort(key=lambda opponent: self._opponent_info_value(rating, opponent), reverse=True)
-        entropy = self._question_entropy_scores()
         queries.sort(key=lambda query: (entropy.get(query.qid, 0.0), len(query.answers)), reverse=True)
         games = [[(query, opponent) for query in queries if opponent in query.answers] for opponent in opponents[:3]]
         return [game for games_of_a_round in zip_longest(*games) for game in games_of_a_round if game][:10]

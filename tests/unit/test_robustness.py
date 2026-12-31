@@ -44,6 +44,19 @@ def test_ctrl_c_stops_the_calls(llm_provider_mock):
     assert len(calls) < 10
 
 
+def test_a_prompt_that_cannot_be_built_does_not_stop_the_others(llm_provider_mock):
+    experiment = build(3)
+    for query in experiment:
+        query.metadata = {"user": {"name": "x"}} if query.qid != "q1" else {"user": {}}
+    prompt = "{{ query.query }} {{ document.text }} {{ query.metadata.user.name.first }}"
+    evaluator = get_retrieval_evaluator("custom_prompt", llm_provider_mock, user_prompt=prompt)
+
+    for _ in range(2):
+        with pytest.warns(UserWarning, match="1 of"):
+            [failure] = evaluator.evaluate_experiment(experiment)
+        assert failure.qid == "q1"
+
+
 def test_the_printed_texts_can_contain_square_brackets(llm_provider_mock, capsys):
     text = "see [/doc_1] and [bold]"
     llm_provider_mock.async_call_mocker.side_effect = lambda prompt, schema: LLMResponseType(

@@ -169,3 +169,27 @@ def test_agent_names_with_hyphens_have_their_own_games(tmp_path, llm_provider_mo
     reopened.save()
     games = Experiment("saved", tmp_path / "one.json")["q"].pairwise_games.values()
     assert len([game for game in games if game.evaluations]) == 3
+
+
+def test_an_edited_evaluation_is_saved_again(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    evaluate(experiment, llm_provider_mock)
+    document = experiment["q"].retrieved_docs["d"]
+    [evaluation] = document.evaluations.values()
+    evaluation.answer.score = 7
+
+    experiment.add_evaluation((experiment["q"], document), evaluation, force=True)
+
+    [row] = Experiment("saved", tmp_path / "one.json").get_results()
+    assert row["score"] == 7
+
+
+def test_different_questions_with_the_same_id_are_reported(tmp_path, caplog):
+    for agent, question in (("a", "France?"), ("b", "Italy?"), ("c", "France?")):
+        (tmp_path / f"{agent}.csv").write_text(f"qid,query,answer\nq,{question},text\n")
+
+    Experiment("saved", tmp_path / "one.json").add_answers_from_multiple_csv(
+        [str(tmp_path / f"{agent}.csv") for agent in "abc"]
+    )
+
+    assert caplog.text.count("There is already a query q with different values") == 1

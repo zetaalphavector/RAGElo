@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -486,6 +487,18 @@ class TestJevBatching:
         for request in requests:
             probabilities = sorted(float(state.split("p=")[1][:3]) for state in request["state"].values())
             assert probabilities in ([0.8, 0.9], [0.1, 0.2])
+
+    def test_two_event_loops_never_share_a_request(self):
+        requests: list[dict[str, Any]] = []
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_wait=0.2))
+        query = self.query("q", [0.9, 0.1])
+        first, second = query.retrieved_docs.values()
+
+        with ThreadPoolExecutor() as pool:
+            other_loop = pool.submit(evaluator.evaluate, query, first)
+            result = asyncio.run(asyncio.wait_for(evaluator.evaluate_async(query, second), timeout=2))
+            assert (other_loop.result(timeout=2).answer.score, result.answer.score) == (1.8, 0.2)
+        assert len(requests) == 2
 
     def test_a_cancelled_evaluation_does_not_block_the_others(self):
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider([], batch_wait=0.05))

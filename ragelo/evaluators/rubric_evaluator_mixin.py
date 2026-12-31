@@ -45,6 +45,7 @@ class RubricEvaluatorMixin:
         """Returns the rubric of the query, after replacing it with the one in `config.rubrics`."""
         if self.config.rubrics and query.qid in self.config.rubrics:
             query.rubric = self.config.rubrics[query.qid]
+        check_criterion_names(query.rubric)
         return query.rubric
 
     async def _prepare_experiment(self, experiment: Experiment) -> None:
@@ -106,6 +107,5 @@ class RubricEvaluatorMixin:
                 "`evaluate_experiment` and `evaluate_all_evaluables` generate missing rubrics."
             )
         if fingerprint not in self.answer_schema_cache:
-            check_criterion_names(rubric)
             self.answer_schema_cache[fingerprint] = self._build_evaluation_schema(rubric)
         return self.answer_schema_cache[fingerprint]

@@ -121,22 +121,22 @@ class TestEloRanker:
         assert val1 > val2
 
     def test_question_entropy_scores(self, elo_ranker):
-        elo_ranker.evaluations = [
+        games = [
             ("q1", "a1", "a2", "A"),
             ("q1", "a1", "a2", "B"),
             ("q2", "a1", "a2", "A"),
             ("q2", "a1", "a2", "A"),
         ]
-        scores = elo_ranker._question_entropy_scores()
+        scores = elo_ranker._question_entropy_scores(games)
         # q1 has more entropy (50/50 split) than q2 (100% A)
         assert scores["q1"] > scores["q2"]
 
     def test_question_entropy_scores_tie_penalty(self, elo_ranker):
-        elo_ranker.evaluations = [
+        games = [
             ("q1", "a1", "a2", "C"),
             ("q1", "a1", "a2", "C"),
         ]
-        scores = elo_ranker._question_entropy_scores()
+        scores = elo_ranker._question_entropy_scores(games)
         # All ties → tie_penalty = 0 → score = 0
         assert scores["q1"] == 0.0
 
@@ -179,6 +179,18 @@ class TestEloRanker:
         result = elo_ranker.add_agent_without_games(experiment, "new", get_answer_evaluator("pairwise", Judge("new")))
 
         assert result.games_played["new"] == 4
+
+    def test_a_game_counts_once(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2")
+        evaluator = get_answer_evaluator("pairwise", Judge("Text of agent1"))
+
+        for _ in range(2):
+            elo_ranker.run_single_game(experiment["0"], "agent1", "agent2", evaluator, experiment=experiment)
+        rating = elo_ranker.agents_scores["agent1"]
+        EloRanker(EloAgentRankerConfig(tournaments=1)).run(experiment)
+
+        assert elo_ranker.total_games == 1
+        assert rating == EloRanker(EloAgentRankerConfig(tournaments=1)).run(experiment).scores["agent1"]
 
     def test_a_new_agent_is_asked_for_its_missing_answers(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "agent2")

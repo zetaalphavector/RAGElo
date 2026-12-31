@@ -30,7 +30,6 @@ def open_experiment(config: CLIEvaluatorConfig | CLIConfig, with_answers: bool =
         experiment_name=config.experiment_name,
         save_path=data_dir / config.output_file if config.output_file else None,
         show_results=config.show_results,
-        clear_evaluations=config.force,
         rich_print=config.rich_print,
         **{name: str(path) for name, path in csv_paths.items()},  # type: ignore[arg-type]
     )

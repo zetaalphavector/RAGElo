@@ -95,7 +95,11 @@ def make_qrel(query_id: str, doc_id: str, relevance: int, subtopic: str | None =
 def make_run(run: dict[str, dict[str, float]]) -> list[ScoredDoc]:
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
-    return [ir_measures.ScoredDoc(qid, did, score) for qid, docs in run.items() for did, score in docs.items()]
+    return [
+        ir_measures.ScoredDoc(qid, did, -rank)
+        for qid, docs in run.items()
+        for rank, did in enumerate(sorted(docs, key=lambda did: docs[did], reverse=True))
+    ]
 
 
 def calc_aggregate(
