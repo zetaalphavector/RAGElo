@@ -1,8 +1,8 @@
 import logging
 from collections.abc import Callable
-from typing import Any, ClassVar, Generic, TypeVar, cast, get_type_hints
+from typing import Any, ClassVar, Generic, TypeVar, get_type_hints
 
-from ragelo.types import Experiment, PairwiseGameEvaluatorResult
+from ragelo.types import Experiment
 from ragelo.types.configurations.agent_ranker_configs import AgentRankerConfig
 from ragelo.types.types import AgentRankerTypes
 from ragelo.utils import warn_ignored_arguments
@@ -39,26 +39,31 @@ class AgentRanker(Generic[T_RankerConfig]):
     def get_config_class(cls) -> type[AgentRankerConfig]:
         return get_type_hints(cls)["config"]
 
-    def _flatten_evaluations(self, experiment: Experiment) -> list[tuple[str, str, str, str]]:
-        evaluations = []
-        for query in experiment:
-            for game in query.pairwise_games.values():
-                # Get the first available pairwise evaluation
-                for evaluation in game.evaluations.values():
-                    cast(PairwiseGameEvaluatorResult, evaluation)
-                    if evaluation.winner is None:
-                        continue
-                    winner = evaluation.winner
-                    evaluations.append(
-                        (
-                            query.qid,
-                            evaluation.agent_a,
-                            evaluation.agent_b,
-                            winner,
-                        )
-                    )
-                    break  # Only use the first evaluation found
-        return evaluations
+    def _flatten_evaluations(self, experiment: Experiment, evaluator_name: str) -> list[tuple[str, str, str, str]]:
+        """Returns the query, the agents and the winner of each game evaluated by one evaluator."""
+        return [
+            (query.qid, evaluation.agent_a, evaluation.agent_b, evaluation.winner)
+            for query in experiment
+            for game in query.pairwise_games.values()
+            if (evaluation := game.evaluations.get(evaluator_name)) and evaluation.winner
+        ]
+
+    def _find_evaluator_name(self, experiment: Experiment) -> str:
+        """Returns the name of the evaluator to rank.
+
+        Raises:
+            ValueError: If the option names no evaluator with games, or if there are several to choose from.
+        """
+        games = [game for query in experiment for game in query.pairwise_games.values()]
+        names = sorted({name for game in games for name, result in game.evaluations.items() if result.winner})
+        if not names:
+            raise ValueError("There are no evaluated games to rank. Run a pairwise evaluator on the experiment first.")
+        name = self.config.evaluator_name
+        if name is None and len(names) > 1:
+            raise ValueError(f"Several evaluators have games: {', '.join(names)}. Choose one with `evaluator_name`.")
+        if name is not None and name not in names:
+            raise ValueError(f"There are no games evaluated by {name}. Evaluators with games: {', '.join(names)}.")
+        return name or names[0]
 
 
 class AgentRankerFactory:

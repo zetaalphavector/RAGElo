@@ -54,11 +54,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         """Computes the score of each agent.
 
         Raises:
-            ValueError: If no game has an evaluation.
+            ValueError: If no game has an evaluation, or if several evaluators have games and none is chosen.
         """
-        self.evaluations = self._flatten_evaluations(experiment)
-        if not self.evaluations:
-            raise ValueError("There are no evaluated games to rank. Run a pairwise evaluator on the experiment first.")
+        self.evaluations = self._flatten_evaluations(experiment, self._find_evaluator_name(experiment))
         agent_scores: dict[str, list[int]] = {}
         for _ in range(self.config.tournaments):
             results = self.run_tournament()
@@ -308,7 +306,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 total_tournaments=0,
             )
 
-        self.evaluations = self._flatten_evaluations(experiment)
+        self.evaluations = self._flatten_evaluations(experiment, answer_evaluator.name)
         question_entropy = self._question_entropy_scores() if len(self.evaluations) > 0 else {}
 
         queries_by_id: dict[str, Query] = {q.qid: q for q in experiment}

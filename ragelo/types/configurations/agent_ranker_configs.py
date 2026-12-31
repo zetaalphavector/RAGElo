@@ -5,6 +5,11 @@ from ragelo.types.configurations.base_configs import BaseConfig
 
 class AgentRankerConfig(BaseConfig):
     ranker_name: str = Field(default="elo", description="The name of the agent ranker")
+    evaluator_name: str | None = Field(
+        default=None,
+        description="The name of the pairwise evaluator whose games are ranked. Required if more than one evaluated "
+        "the games.",
+    )
     verbose: bool = Field(default=False, description="Whether to print each game played")
 
 

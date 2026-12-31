@@ -199,6 +199,18 @@ class TestEloRanker:
         assert len(games) == result.total_games
         assert all(game.evaluations["pairwise"].winning_agent == new_agent for game in games)
 
+    def test_the_games_of_one_evaluator_are_ranked(self, experiment):
+        add_answers(experiment, "agent1", "agent2")
+        for name, best in (("first", "agent1"), ("second", "agent2")):
+            get_answer_evaluator("pairwise", Judge(best=best), name=name).evaluate_experiment(experiment)
+
+        for evaluator_name in (None, "unknown"):
+            with pytest.raises(ValueError, match="first, second"):
+                EloRanker(EloAgentRankerConfig(evaluator_name=evaluator_name)).run(experiment)
+        for evaluator_name, best in (("first", "agent1"), ("second", "agent2")):
+            result = EloRanker(EloAgentRankerConfig(evaluator_name=evaluator_name)).run(experiment)
+            assert list(result.wins) == [best]
+
     @pytest.mark.parametrize("path", ["single", "batch"])
     def test_a_failed_replay_keeps_the_stored_verdict(self, elo_ranker, experiment, pairwise_answer_evaluation, path):
         query = experiment["0"]
