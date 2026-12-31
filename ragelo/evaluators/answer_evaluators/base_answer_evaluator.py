@@ -18,7 +18,7 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import call_async_fn, warn_ignored_arguments
+from ragelo.utils import call_async_fn
 
 logger = logging.getLogger(__name__)
 
@@ -368,7 +368,6 @@ class AnswerEvaluatorFactory:
             llm_provider_instance = llm_provider
         if config is None:
             config_class = cls.registry[evaluator_name].get_config_class()
-            warn_ignored_arguments(f"The {evaluator_name} answer evaluator", config_class, kwargs)
             config = config_class(**kwargs)
         return cls.registry[evaluator_name].from_config(config, llm_provider_instance)
 

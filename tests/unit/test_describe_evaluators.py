@@ -26,7 +26,7 @@ def test_the_options_of_a_name_are_printed_for_both_kinds_of_evaluators(capsys):
     output = capsys.readouterr().out
     assert 'get_retrieval_evaluator("domain_expert")' in output
     assert 'get_answer_evaluator("domain_expert")' in output
-    assert output.index("expert_in") < output.index("company") < output.index("n_processes")
+    assert output.index("expert_in") < output.index("company") < output.index("n_threads")
     assert "str, required" in output
     assert "int = 1" in output
     assert "list[str] | None = None" in output

@@ -253,7 +253,7 @@ class TestCustomPromptEvaluator:
             query="this is a query",
             document="this is a document",
             query_metadata={"q_metadata": "q_1"},
-            doc_metadata={"d_metadata": "d_1"},
+            document_metadata={"d_metadata": "d_1"},
         )
         assert (
             llm_provider_mock_retrieval.async_call_mocker.call_args_list[0][0][0].user_message
@@ -797,7 +797,7 @@ class TestReadmeExamples:
             query="What is the capital of Brazil?",  # The user query
             document="Rio de Janeiro is the capital of Brazil.",  # The retrieved document
             query_metadata={"today_date": "08-04-2024"},  # Some metadata for the query
-            doc_metadata={"date": "04-03-1950"},  # Some metadata for the document
+            document_metadata={"date": "04-03-1950"},  # Some metadata for the document
         )
         call_args = llm_provider_mock.async_call_mocker.call_args_list
         assert isinstance(result.answer, ResponseSchema)

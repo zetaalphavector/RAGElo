@@ -100,18 +100,18 @@ class TestLLMJudgeRunner:
 class TestThroughput:
     def test_runs_stay_apart_and_the_median_is_taken_at_the_latest_parallelism(self, tmp_path):
         path = tmp_path / "throughput.json"
-        record(path, Run(evaluations=500, seconds=10.0, n_processes=32))
-        record(path, Run(evaluations=500, seconds=25.0, n_processes=16))
-        record(path, Run(evaluations=500, seconds=20.0, n_processes=16))
-        record(path, Run(evaluations=2, seconds=60.0, n_processes=16))
+        record(path, Run(evaluations=500, seconds=10.0, n_threads=32))
+        record(path, Run(evaluations=500, seconds=25.0, n_threads=16))
+        record(path, Run(evaluations=500, seconds=20.0, n_threads=16))
+        record(path, Run(evaluations=2, seconds=60.0, n_threads=16))
 
-        after_a_cached_run = record(path, Run(evaluations=0, seconds=0.1, n_processes=16))
+        after_a_cached_run = record(path, Run(evaluations=0, seconds=0.1, n_threads=16))
 
         assert [run.per_second for run in after_a_cached_run.runs] == [50.0, 20.0, 25.0]
         assert after_a_cached_run.cell() == "22.5 [20.0-25.0] (x16, 2 runs)"
 
     def test_the_parallelism_names_the_calls_behind_one_evaluation(self):
-        five_annotators = Throughput((Run(evaluations=500, seconds=50.0, n_processes=16, calls_per_evaluation=5),))
+        five_annotators = Throughput((Run(evaluations=500, seconds=50.0, n_threads=16, calls_per_evaluation=5),))
 
         assert five_annotators.cell() == "10.0 (x16, 5 calls each, 1 run)"
         assert Throughput().cell() == "-"

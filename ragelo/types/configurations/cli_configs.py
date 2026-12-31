@@ -132,7 +132,7 @@ class CLIBenchmarkConfig(BenchmarkDatasetConfig):
         description="The directory where the judgments are cached. Defaults to benchmarks/results/<dataset>.",
     )
     tag: str = Field(default="", description="Suffix of the experiment names, to evaluate again beside an old cache.")
-    n_processes: int = Field(default=16, description="The number of parallel LLM calls to use for the evaluation.")
+    n_threads: int = Field(default=16, description="The number of parallel LLM calls to use for the evaluation.")
 
 
 class CLITrecRag24AnswersBenchmarkConfig(CLIBenchmarkConfig, TrecRag24AnswersDatasetConfig):

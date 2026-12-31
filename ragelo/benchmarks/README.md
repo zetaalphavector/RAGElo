@@ -33,7 +33,7 @@ ragelo benchmark trec-rag24-answers --llm-provider-name vercel-jev \
 | `--seed` | Seed of the sample and of the Elo tournaments, 42 by default. |
 | `--n-systems` | `trec-rag24-answers` only, 10 by default. |
 | `--prices` | `MODEL=INPUT,OUTPUT,CACHED` in USD per million tokens. Without it the report has tokens only. |
-| `--n-processes` | Parallel evaluations, 16 by default. |
+| `--n-threads` | Parallel evaluations, 16 by default. |
 | `--force` | Evaluate again over the cache. |
 | `--tag` | Suffix of the experiment names, to evaluate again beside an old cache. |
 | `--data-dir` | `benchmarks/data/<dataset>` by default. |

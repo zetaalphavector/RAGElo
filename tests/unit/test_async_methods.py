@@ -59,7 +59,7 @@ def test_the_two_forms_of_a_method_take_the_same_arguments(owner, name):
 async def test_async_code_gets_the_failures_and_a_warning(experiment, scope):
     query = experiment["0"]
     judge = Judge(broken=query.query)
-    evaluator = get_retrieval_evaluator("reasoner", judge, n_processes=2)
+    evaluator = get_retrieval_evaluator("reasoner", judge, n_threads=2)
 
     evaluate = evaluator.evaluate_all_evaluables_async if scope == "query" else evaluator.evaluate_experiment_async
 
@@ -92,7 +92,7 @@ async def test_evaluate_async_raises_like_evaluate(experiment):
 @pytest.mark.asyncio
 async def test_a_cancelled_run_stops_its_calls(experiment):
     judge = Judge(delay=60)
-    evaluator = get_retrieval_evaluator("reasoner", judge, n_processes=2)
+    evaluator = get_retrieval_evaluator("reasoner", judge, n_threads=2)
     run = asyncio.ensure_future(evaluator.evaluate_experiment_async(experiment))
     while judge.running < 2:
         await asyncio.sleep(0)

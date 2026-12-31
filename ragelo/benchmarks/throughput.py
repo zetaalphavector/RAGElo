@@ -13,7 +13,7 @@ MIN_EVALUATIONS = 100
 class Run:
     evaluations: int
     seconds: float
-    n_processes: int
+    n_threads: int
     calls_per_evaluation: int = 1
 
     @property
@@ -32,8 +32,8 @@ class Throughput:
         if not self.runs:
             return "-"
         last = self.runs[-1]
-        rates = [run.per_second for run in self.runs if run.n_processes == last.n_processes]
-        parallel = f"x{last.n_processes}"
+        rates = [run.per_second for run in self.runs if run.n_threads == last.n_threads]
+        parallel = f"x{last.n_threads}"
         if last.calls_per_evaluation > 1:
             parallel += f", {last.calls_per_evaluation} calls each"
         spread = f" [{min(rates):.1f}-{max(rates):.1f}]" if len(rates) > 1 else ""

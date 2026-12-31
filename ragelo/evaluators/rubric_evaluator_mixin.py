@@ -28,7 +28,7 @@ class RubricEvaluatorMixin:
                 n_criteria=self.config.n_criteria,
                 source=self.config.rubric_source,
                 documents_limit=self.config.rubric_documents_limit,
-                n_processes=self.config.n_processes,
+                n_threads=self.config.n_threads,
                 guidelines=self.config.guidelines,
                 with_evidence=self.rubric_evidence,
             ),

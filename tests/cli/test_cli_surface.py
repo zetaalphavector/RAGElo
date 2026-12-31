@@ -130,8 +130,8 @@ class TestParsing:
         assert parse("answer-evaluator pairwise", [flag])["force"] is value
 
     def test_numbers_are_parsed_and_a_wrong_type_is_refused(self):
-        assert parse("run-all", ["--n-processes", "4", "--elo-k", "16"])["n_processes"] == 4
-        assert refuses("run-all", ["--n-processes", "many"]) == "BadParameter"
+        assert parse("run-all", ["--n-threads", "4", "--elo-k", "16"])["n_threads"] == 4
+        assert refuses("run-all", ["--n-threads", "many"]) == "BadParameter"
 
     def test_an_optional_value_left_out_is_none(self):
         parsed = parse("retrieval-evaluator rdnam", [])

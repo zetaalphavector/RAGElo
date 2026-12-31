@@ -15,7 +15,6 @@ from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.configurations import BenchmarkDatasetConfig
 from ragelo.types.evaluables import Evaluable
 from ragelo.types.types import BenchmarkDatasetTypes
-from ragelo.utils import warn_ignored_arguments
 
 T_Evaluator = TypeVar("T_Evaluator", bound=BaseEvaluator)
 T_Outcome = TypeVar("T_Outcome")
@@ -87,7 +86,7 @@ class Dataset(ABC, Generic[T_Evaluator, T_Outcome]):
         evaluator.evaluate_experiment(experiment)
         seconds = clock() - started
         n_evaluated = self.__count_evaluations(experiment, name)
-        run = Run(n_evaluated - n_cached, seconds, evaluator.config.n_processes, self.calls_per_evaluation)
+        run = Run(n_evaluated - n_cached, seconds, evaluator.config.n_threads, self.calls_per_evaluation)
         return self.outcome(experiment, evaluator, record(results_dir / f"{experiment_name}_throughput.json", run))
 
     def __count_evaluations(self, experiment: Experiment, name: str) -> int:
@@ -115,7 +114,6 @@ class DatasetFactory:
     ) -> Dataset[Any, Any]:
         if config is None:
             config_class = cls.registry[dataset_name].get_config_class()
-            warn_ignored_arguments(f"The {dataset_name} dataset", config_class, kwargs)
             config = config_class(**kwargs)
         return cls.registry[dataset_name](config)
 

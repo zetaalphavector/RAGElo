@@ -73,7 +73,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
         Args:
             experiment: The experiment to evaluate.
-            n_threads: The number of parallel LLM calls. Defaults to `config.n_processes`.
+            n_threads: The number of parallel LLM calls. Defaults to `config.n_threads`.
 
         Returns:
             The failed results. `exception` contains the error. Run the evaluator again to retry them.
@@ -153,7 +153,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             logger.info(f"Nothing to evaluate: {len(pairs)} {self.evaluable_name}s already have an evaluation.")
             return [], 0
         failures: list[EvaluatorResult] = []
-        semaphore = asyncio.Semaphore(n_threads or self.config.n_processes)
+        semaphore = asyncio.Semaphore(n_threads or self.config.n_threads)
 
         async def evaluate_and_store(pair: tuple[Query, Evaluable]) -> None:
             async with semaphore:

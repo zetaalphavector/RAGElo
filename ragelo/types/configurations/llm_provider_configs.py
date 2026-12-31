@@ -1,9 +1,11 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import Field, SecretStr
+
+from ragelo.types.configurations.base_configs import Configuration
 
 
-class LLMProviderConfig(BaseModel):
+class LLMProviderConfig(Configuration):
     temperature: float | None = None
     max_tokens: int = 4096
     json_mode: bool = False
@@ -63,4 +65,4 @@ class InstructorConfiguration(LLMProviderConfig):
     max_retries: int = 3
     use_cache: bool = True
     cache_size: int = 1000
-    model_kwargs: dict[str, str] = {}
+    model_kwargs: dict[str, str] = Field(default_factory=dict)

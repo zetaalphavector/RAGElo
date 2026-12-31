@@ -11,7 +11,7 @@ from ragelo.types.answer_formats import EvaluationAnswer, RetrievalEvaluationAns
 from ragelo.types.configurations import BaseRetrievalEvaluatorConfig
 from ragelo.types.evaluables import Document, Evaluable
 from ragelo.types.types import RetrievalEvaluatorTypes
-from ragelo.utils import call_async_fn, warn_ignored_arguments
+from ragelo.utils import call_async_fn
 
 logger = logging.getLogger(__name__)
 
@@ -63,27 +63,27 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         query: Query | str,
         document: Document | str,
         query_metadata: dict[str, Any] | None = None,
-        doc_metadata: dict[str, Any] | None = None,
+        document_metadata: dict[str, Any] | None = None,
     ) -> RetrievalEvaluatorResult:
         """Evaluates one document for a query.
         Args:
             query (Query | str): The query to evaluate.
                 If a string is provided, a Query object will be created with the provided query_metadata.
             document (Document | str): The document to evaluate.
-                If a string is provided, a Document object will be created with the provided doc_metadata.
+                If a string is provided, a Document object will be created with the provided document_metadata.
             query_metadata (dict[str, Any] | None): The metadata for the query.
-            doc_metadata (dict[str, Any] | None): The metadata for the document.
+            document_metadata (dict[str, Any] | None): The metadata for the document.
         Raises:
             ValueError: If the evaluation fails.
         """
-        return call_async_fn(self.evaluate_async, query, document, query_metadata, doc_metadata)
+        return call_async_fn(self.evaluate_async, query, document, query_metadata, document_metadata)
 
     async def evaluate_async(
         self,
         query: Query | str,
         document: Document | str,
         query_metadata: dict[str, Any] | None = None,
-        doc_metadata: dict[str, Any] | None = None,
+        document_metadata: dict[str, Any] | None = None,
     ) -> RetrievalEvaluatorResult:
         """Evaluates one document for a query.
 
@@ -91,7 +91,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
             ValueError: If the evaluation fails.
         """
         query = Query.build(query, query_metadata)
-        document = Document.build(document, query.qid, metadata=doc_metadata)
+        document = Document.build(document, query.qid, metadata=document_metadata)
         return await self._evaluate_one(query, document)
 
     def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
@@ -157,7 +157,6 @@ class RetrievalEvaluatorFactory:
             llm_provider_instance = llm_provider
         if config is None:
             config_class = cls.registry[evaluator_name].get_config_class()
-            warn_ignored_arguments(f"The {evaluator_name} retrieval evaluator", config_class, kwargs)
             config = config_class(**kwargs)
         return cls.registry[evaluator_name].from_config(config, llm_provider_instance)
 

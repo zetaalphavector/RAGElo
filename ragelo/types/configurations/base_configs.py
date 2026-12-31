@@ -1,12 +1,34 @@
+import warnings
+from typing import Any
+
 from jinja2 import Template
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ragelo.types.results import EvaluationAnswer
 from ragelo.types.types import AnswerEvaluatorTypes
 from ragelo.utils import get_placeholders, string_to_template
 
 
-class BaseConfig(BaseModel):
+class Configuration(BaseModel):
+    @model_validator(mode="before")
+    @classmethod
+    def warn_about_unknown_options(cls, options: Any) -> Any:
+        if not isinstance(options, dict):
+            return options
+        known = set(cls.model_fields)
+        for field in cls.model_fields.values():
+            if isinstance(field.validation_alias, AliasChoices):
+                known.update(str(alias) for alias in field.validation_alias.choices)
+        if unknown := sorted(options.keys() - known):
+            warnings.warn(
+                f"{cls.__name__} ignores the options it does not know: {', '.join(unknown)}. "
+                f"Valid options: {', '.join(sorted(known))}",
+                stacklevel=3,
+            )
+        return options
+
+
+class BaseConfig(Configuration):
     model_config = ConfigDict(populate_by_name=True)
 
     force: bool = Field(
@@ -24,7 +46,7 @@ class BaseConfig(BaseModel):
         default=True,
         description="Whether or not to show a progress bar while running the evaluations.",
     )
-    n_processes: int = Field(
+    n_threads: int = Field(
         default=1,
         description="The number of parallel LLM calls to use for the evaluation.",
     )

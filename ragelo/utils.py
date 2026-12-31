@@ -2,12 +2,11 @@ import asyncio
 import csv
 import threading
 import warnings
-from collections.abc import Callable, Collection, Coroutine, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
 from textwrap import dedent
 from typing import Any
 
 from jinja2 import Environment, Template, nodes
-from pydantic import BaseModel
 from tqdm import TqdmExperimentalWarning
 from tqdm.auto import tqdm
 from tqdm.rich import tqdm_rich
@@ -55,24 +54,6 @@ def read_csv(
         for row in reader:
             values = {key: None if name is None else (row[name] or "").strip() for key, name in found.items()}
             yield values, {name: value for name, value in row.items() if name not in found.values()}
-
-
-def warn_ignored_arguments(
-    component: str, config_class: type[BaseModel], kwargs: Mapping[str, Any], stacklevel: int = 4
-) -> None:
-    """Configs ignore the arguments they do not know, so that one set of arguments can be shared between
-    components. A misspelt argument vanishes the same way, so the ignored ones are named."""
-    known = set(config_class.model_fields)
-    for field in config_class.model_fields.values():
-        alias = field.validation_alias
-        known.update([alias] if isinstance(alias, str) else getattr(alias, "choices", []))
-    ignored = sorted(set(kwargs) - known)
-    if ignored:
-        warnings.warn(
-            f"{component} ignores the arguments it does not know: {', '.join(ignored)}. "
-            f"Valid arguments: {', '.join(sorted(known))}",
-            stacklevel=stacklevel,
-        )
 
 
 def get_pbar(

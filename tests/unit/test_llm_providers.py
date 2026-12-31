@@ -12,7 +12,7 @@ from pydantic import SecretStr
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.llm_providers.openai_client import OpenAIProvider
-from ragelo.types.configurations import LLMProviderConfig, OpenAIConfiguration
+from ragelo.types.configurations import LLMProviderConfig, OpenAIConfiguration, ReasonerEvaluatorConfig
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType, LLMUsage
 from ragelo.types.results import RetrievalEvaluationAnswer
 
@@ -278,7 +278,7 @@ class TestLLMProviderFactoryArguments:
     def test_an_unknown_argument_is_ignored_with_a_warning_that_names_it(self):
         from ragelo.llm_providers import get_llm_provider
 
-        with pytest.warns(UserWarning, match="openai LLM provider ignores .* model_name, temprature"):
+        with pytest.warns(UserWarning, match="OpenAIConfiguration ignores .* model_name, temprature"):
             provider = get_llm_provider("openai", api_key="fake_key", model_name="gpt-4o", temprature=0)
         assert provider.config.temperature is None
 
@@ -286,23 +286,29 @@ class TestLLMProviderFactoryArguments:
         from ragelo import get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
 
         shared = {"llm_provider": llm_provider_mock, "rich_print": True, "include_raw_documents": True}
-        with pytest.warns(UserWarning, match="reasoner retrieval evaluator ignores .* include_raw_documents"):
+        with pytest.warns(UserWarning, match="ReasonerEvaluatorConfig ignores .* include_raw_documents"):
             get_retrieval_evaluator("reasoner", **shared)
         with warnings.catch_warnings():
             warnings.simplefilter("error")
             evaluator = get_answer_evaluator("pairwise", verbose=True, **shared)
         assert evaluator.config.include_raw_documents and evaluator.config.show_results
-        with pytest.warns(UserWarning, match="elo agent ranker ignores .* k\\. Valid arguments: .*elo_k"):
+        with pytest.warns(UserWarning, match="EloAgentRankerConfig ignores .* k\\. Valid options: .*elo_k"):
             assert get_agent_ranker("elo", k=64).config.elo_k == 32
+
+    def test_a_config_object_warns_about_unknown_options(self):
+        for config_class, options in ((ReasonerEvaluatorConfig, {}), (OpenAIConfiguration, {"api_key": "fake_key"})):
+            with pytest.warns(UserWarning, match=f"{config_class.__name__} ignores .* n_processes") as caught:
+                config_class(n_processes=20, **options)
+            assert caught[0].filename == __file__
 
     def test_evaluator_factory_routes_shared_arguments(self):
         from ragelo import get_retrieval_evaluator
 
         evaluator = get_retrieval_evaluator(
-            "reasoner", llm_provider="openai", api_key="fake_key", model="fake-model", n_processes=3
+            "reasoner", llm_provider="openai", api_key="fake_key", model="fake-model", n_threads=3
         )
         assert evaluator.llm_provider.config.model == "fake-model"
-        assert evaluator.config.n_processes == 3
+        assert evaluator.config.n_threads == 3
 
 
 class TestOllamaProviderFactory:

@@ -5,7 +5,6 @@ from typing import Any, ClassVar, Generic, TypeVar, get_type_hints
 from ragelo.types import Experiment
 from ragelo.types.configurations.agent_ranker_configs import AgentRankerConfig
 from ragelo.types.types import AgentRankerTypes
-from ragelo.utils import warn_ignored_arguments
 
 logger = logging.getLogger(__name__)
 
@@ -88,7 +87,6 @@ class AgentRankerFactory:
     ) -> AgentRanker[Any]:
         if config is None:
             config_class = cls.registry[ranker_name].get_config_class()
-            warn_ignored_arguments(f"The {ranker_name} agent ranker", config_class, kwargs)
             config = config_class(**kwargs)
         return cls.registry[ranker_name].from_config(config)
 

@@ -443,7 +443,7 @@ class TestJevBatching:
 
     def test_the_documents_of_a_query_share_a_request_and_keep_their_own_answers(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests), n_threads=3)
         query = self.query("q", [0.9, 0.1, 0.5])
 
         evaluator.evaluate_all_evaluables(query)
@@ -458,7 +458,7 @@ class TestJevBatching:
     def test_batches_are_capped_and_never_mix_queries(self):
         requests: list[dict[str, Any]] = []
         provider = self.provider(requests, batch_size=2)
-        evaluator = get_retrieval_evaluator("jev", llm_provider=provider, n_processes=5)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=provider, n_threads=5)
         experiment = Experiment(experiment_name="batches", save_on_disk=False)
         for query in (self.query("a", [0.9, 0.8, 0.7]), self.query("b", [0.1, 0.2])):
             experiment.add_query(query)
@@ -489,7 +489,7 @@ class TestJevBatching:
 
     def test_a_batch_size_of_one_asks_every_document_alone(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_processes=3)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_threads=3)
 
         evaluator.evaluate_all_evaluables(self.query("q", [0.9, 0.1, 0.5]))
 
@@ -497,9 +497,7 @@ class TestJevBatching:
 
     def test_a_merged_request_that_fails_is_asked_again_one_document_at_a_time(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator(
-            "jev", llm_provider=self.provider(requests, fail_merged=True), n_processes=3
-        )
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, fail_merged=True), n_threads=3)
         query = self.query("q", [0.9, 0.1, 0.5])
 
         evaluator.evaluate_all_evaluables(query)
@@ -574,9 +572,7 @@ class TestJevAnswerBatching:
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
 
-        get_answer_evaluator("jev", llm_provider=self.provider(requests), n_processes=3).evaluate_experiment(
-            experiment
-        )
+        get_answer_evaluator("jev", llm_provider=self.provider(requests), n_threads=3).evaluate_experiment(experiment)
 
         assert [len(request["state"]) for request in requests] == [3]
         scores = {agent: answer.evaluations["jev"].answer.score for agent, answer in experiment["q"].answers.items()}
@@ -585,7 +581,7 @@ class TestJevAnswerBatching:
     def test_the_games_of_a_query_share_one_request_per_answer_order(self):
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
-        evaluator = get_answer_evaluator("jev_pairwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_pairwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 
@@ -606,7 +602,7 @@ class TestJevAnswerBatching:
             Criterion(criterion_name="names_capital", short_question="Does the response name the capital?"),
             Criterion(criterion_name="is_short", short_question="Is the response short?"),
         ]
-        evaluator = get_answer_evaluator("jev_rubric_pointwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_rubric_pointwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 
@@ -625,7 +621,7 @@ class TestJevAnswerBatching:
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
         experiment["q"].rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
-        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 

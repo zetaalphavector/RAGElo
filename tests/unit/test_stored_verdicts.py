@@ -251,7 +251,7 @@ def test_other_options_lead_to_a_new_verdict(experiment_config, name, changes):
         reopened = Experiment(**experiment_config)
         assert verdicts(reopened, "0") == verdicts(experiment, "0")
         judge.calls = 0
-        make_evaluator(name, judge, n_processes=4, **CHANGES[change]).evaluate_experiment(reopened)
+        make_evaluator(name, judge, n_threads=4, **CHANGES[change]).evaluate_experiment(reopened)
         assert judge.calls == 0
 
 

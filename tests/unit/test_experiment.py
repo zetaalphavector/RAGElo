@@ -869,7 +869,7 @@ class TestExperiment:
             ("qid,query\n0 , A?\n", {}, {"0": "A?"}),
             ("\ufeffqid,query\n0,A?\n", {}, {"0": "A?"}),
             ("query\nA?\nB?\n", {}, {"query_0": "A?", "query_1": "B?"}),
-            ("my_id,qid,query\n7,0,A?\n", {"query_id_column": "my_id"}, {"7": "A?"}),
+            ("my_id,qid,query\n7,0,A?\n", {"query_id_col": "my_id"}, {"7": "A?"}),
         ],
         ids=["qid", "file from Excel", "without ids", "own id column"],
     )
@@ -885,7 +885,7 @@ class TestExperiment:
         ("method", "header", "options", "missing"),
         [
             ("add_queries_from_csv", "qid,question", {}, "query"),
-            ("add_queries_from_csv", "qid,query", {"query_id_column": "my_id"}, "my_id"),
+            ("add_queries_from_csv", "qid,query", {"query_id_col": "my_id"}, "my_id"),
             ("add_documents_from_csv", "qid,document", {}, "did"),
             ("add_agent_answers_from_csv", "qid,answer", {}, "agent"),
         ],

@@ -31,7 +31,7 @@ class JevProvider(BaseLLMProvider):
 
     Prompts that share a `batch_key` and arrive within `config.batch_wait` seconds are asked in one request, up
     to `config.batch_size` of them, which costs fewer input tokens. A batch only forms
-    from calls that are in flight together, so it needs `n_processes` of that size.
+    from calls that are in flight together, so it needs `n_threads` of that size.
     """
 
     config: JevConfiguration

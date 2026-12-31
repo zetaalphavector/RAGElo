@@ -60,14 +60,14 @@ class Experiment:
         rich_print: bool = True,
         clear_evaluations: bool = False,
         queries_csv_path: str | None = None,
-        csv_query_id_col: str | None = None,
-        csv_query_text_col: str = "query",
+        query_id_col: str | None = None,
+        query_text_col: str = "query",
         documents_csv_path: str | None = None,
-        csv_document_id_col: str | None = None,
-        csv_document_text_col: str = "document",
+        document_id_col: str | None = None,
+        document_text_col: str = "document",
         answers_csv_path: str | None = None,
-        csv_agent_col: str = "agent",
-        csv_answer_text_col: str = "answer",
+        agent_col: str = "agent",
+        answer_text_col: str = "answer",
     ):
         """Creates an experiment, or reopens a saved one.
 
@@ -85,16 +85,16 @@ class Experiment:
             rich_print: Whether to print with colors.
             clear_evaluations: Whether to start without the saved evaluations.
             queries_csv_path: A CSV file with queries.
-            csv_query_id_col: The column of the query id in all the CSV files. Defaults to a common name, such as
+            query_id_col: The column of the query id in all the CSV files. Defaults to a common name, such as
                 'qid' or 'query_id'.
-            csv_query_text_col: The column of the query text.
+            query_text_col: The column of the query text.
             documents_csv_path: A CSV file with retrieved documents.
-            csv_document_id_col: The column of the document id. Defaults to a common name, such as 'did' or
+            document_id_col: The column of the document id. Defaults to a common name, such as 'did' or
                 'document_id'.
-            csv_document_text_col: The column of the document text.
+            document_text_col: The column of the document text.
             answers_csv_path: A CSV file with answers.
-            csv_agent_col: The column of the agent name in the files of the documents and the answers.
-            csv_answer_text_col: The column of the answer text.
+            agent_col: The column of the agent name in the files of the documents and the answers.
+            answer_text_col: The column of the answer text.
         """
 
         self.experiment_name = experiment_name
@@ -122,22 +122,22 @@ class Experiment:
             logger.info("No save path provided. Will not save the experiment to disk.")
 
         if queries_csv_path:
-            self.add_queries_from_csv(queries_csv_path, csv_query_id_col, csv_query_text_col, exist_ok=True)
+            self.add_queries_from_csv(queries_csv_path, query_id_col, query_text_col, exist_ok=True)
         if documents_csv_path:
             self.add_documents_from_csv(
                 documents_csv_path,
-                csv_document_id_col,
-                csv_document_text_col,
-                csv_query_id_col,
-                csv_agent_col,
+                document_id_col,
+                document_text_col,
+                query_id_col,
+                agent_col,
                 exist_ok=True,
             )
         if answers_csv_path:
             self.add_agent_answers_from_csv(
                 answers_csv_path,
-                csv_agent_col,
-                csv_answer_text_col,
-                csv_query_id_col,
+                agent_col,
+                answer_text_col,
+                query_id_col,
                 exist_ok=True,
             )
 
@@ -843,16 +843,16 @@ class Experiment:
     def add_queries_from_csv(
         self,
         file_path: str,
-        query_id_column: str | None = None,
-        query_text_column: str = "query",
+        query_id_col: str | None = None,
+        query_text_col: str = "query",
         exist_ok: bool = False,
     ):
         read_queries = set()
         rows = read_csv(
             file_path,
-            optional=() if query_id_column else ("qid",),
-            qid=query_id_column or QUERY_ID_COLUMNS,
-            query=query_text_column,
+            optional=() if query_id_col else ("qid",),
+            qid=query_id_col or QUERY_ID_COLUMNS,
+            query=query_text_col,
         )
         for idx, (row, metadata) in enumerate(rows):
             qid = row["qid"] or f"query_{idx}"
@@ -972,7 +972,7 @@ class Experiment:
         self,
         file_path: str,
         agent_col: str = "agent",
-        answer_col: str = "answer",
+        answer_text_col: str = "answer",
         query_id_col: str | None = None,
         exist_ok: bool = False,
     ):
@@ -980,14 +980,14 @@ class Experiment:
         Args:
             file_path (str): Path to the CSV file with the agent answers.
             agent_col (str): Name of the column with the agent name. Defaults to 'agent'.
-            answer_col (str): Name of the column with the answer text. Defaults to 'answer'.
+            answer_text_col (str): Name of the column with the answer text. Defaults to 'answer'.
             query_id_col (str): Name of the column with the query id.
                 Defaults to a common name, such as 'qid' or 'query_id'.
             exist_ok (bool): Whether to skip the warning about a different answer that is already there.
         """
         answers_read = 0
         warned_queries = set()
-        rows = read_csv(file_path, qid=query_id_col or QUERY_ID_COLUMNS, agent=agent_col, answer=answer_col)
+        rows = read_csv(file_path, qid=query_id_col or QUERY_ID_COLUMNS, agent=agent_col, answer=answer_text_col)
         for row, metadata in rows:
             qid, agent = row["qid"], row["agent"]
             if qid not in self.queries:
