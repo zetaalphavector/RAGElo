@@ -15,8 +15,8 @@ from tqdm import TqdmExperimentalWarning
 from tqdm.auto import tqdm
 from tqdm.rich import tqdm_rich
 
-_LOOP = asyncio.new_event_loop()
-_LOOP_THREAD = threading.Thread(target=_LOOP.run_forever, daemon=True)
+RAGELO_LOOP = asyncio.new_event_loop()
+_LOOP_THREAD = threading.Thread(target=RAGELO_LOOP.run_forever, daemon=True)
 _LOOP_THREAD.start()
 
 
@@ -27,7 +27,7 @@ def call_async_fn(fn: Callable[..., Coroutine[Any, Any, Any]], *args: Any, **kwa
             f"{fn.__qualname__} was called through its synchronous wrapper from code that RAGElo is already "
             "running asynchronously, which would wait on itself forever. Await the async method instead."
         )
-    return asyncio.run_coroutine_threadsafe(fn(*args, **kwargs), _LOOP).result()
+    return asyncio.run_coroutine_threadsafe(fn(*args, **kwargs), RAGELO_LOOP).result()
 
 
 def read_csv(

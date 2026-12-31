@@ -38,8 +38,8 @@ class JevProvider(BaseLLMProvider):
 
     config: JevConfiguration
 
-    def __init__(self, config: JevConfiguration) -> None:
-        super().__init__(config)
+    def __init__(self, config: JevConfiguration, client: Any = None) -> None:
+        super().__init__(config, client)
         self.__waiting: dict[str, _Batch] = {}
 
     @abstractmethod

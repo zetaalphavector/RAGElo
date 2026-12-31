@@ -24,8 +24,7 @@ class OpenAIProvider(BaseLLMProvider):
     api_key_env_var: str = "OPENAI_API_KEY"
 
     def __init__(self, config: OpenAIConfiguration, client: AsyncOpenAI | None = None) -> None:
-        super().__init__(config)
-        self.__openai_client = client or self.__get_openai_client(config)
+        super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
         """Calls the OpenAI API asynchronously.
@@ -69,7 +68,7 @@ class OpenAIProvider(BaseLLMProvider):
                 last = llm_input[-1]
                 llm_input = [*llm_input[:-1], {**last, "content": last["content"] + suffix}]
             try:
-                answer = await self.__openai_client.responses.create(
+                answer = await self._get_client().responses.create(
                     input=llm_input,  # type: ignore
                     text=ResponseTextConfigParam(
                         format=ResponseFormatTextJSONSchemaConfigParam(
@@ -93,7 +92,7 @@ class OpenAIProvider(BaseLLMProvider):
 
         else:
             try:
-                answer = await self.__openai_client.responses.parse(
+                answer = await self._get_client().responses.parse(
                     text_format=response_schema,
                     input=llm_input,  # type: ignore
                     **call_kwargs,
@@ -118,21 +117,20 @@ class OpenAIProvider(BaseLLMProvider):
             )
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=parsed_answer, usage=usage)
 
-    @staticmethod
-    def __get_openai_client(openai_config: OpenAIConfiguration) -> AsyncOpenAI:
-        if openai_config.api_type == "azure":
-            if openai_config.api_base is None:
+    def _create_client(self) -> AsyncOpenAI:
+        if self.config.api_type == "azure":
+            if self.config.api_base is None:
                 raise ValueError("Azure-OpenAI base url (api_base) not found in configuration.")
             return AsyncAzureOpenAI(
-                azure_endpoint=openai_config.api_base,
-                api_key=openai_config.api_key.get_secret_value(),
-                api_version=openai_config.api_version,
+                azure_endpoint=self.config.api_base,
+                api_key=self.config.api_key.get_secret_value(),
+                api_version=self.config.api_version,
             )
-        elif openai_config.api_type in ("openai", "open_ai", None):
+        elif self.config.api_type in ("openai", "open_ai", None):
             return AsyncOpenAI(
-                base_url=openai_config.api_base,
-                api_key=openai_config.api_key.get_secret_value(),
-                organization=openai_config.org,
+                base_url=self.config.api_base,
+                api_key=self.config.api_key.get_secret_value(),
+                organization=self.config.org,
             )
         else:
-            raise ValueError(f"Unknown OpenAI api type: {openai_config.api_type}")
+            raise ValueError(f"Unknown OpenAI api type: {self.config.api_type}")

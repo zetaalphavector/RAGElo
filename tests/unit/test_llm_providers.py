@@ -1,6 +1,9 @@
+import asyncio
 import json
 import os
+import threading
 import warnings
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -573,3 +576,50 @@ class TestInstructorProvider:
         assert isinstance(result, LLMResponseType)
         assert isinstance(result.parsed_answer, RetrievalEvaluationAnswer)
         assert result.parsed_answer.score == 2
+
+
+class TestEventLoops:
+    @pytest.fixture
+    def api_base(self):
+        """Starts a local server with the API of OpenAI."""
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["content-length"]))
+                content = {"type": "output_text", "text": '{"reasoning": "ok", "score": 1}', "annotations": []}
+                message = {"id": "m", "type": "message", "role": "assistant", "status": "completed"}
+                response = {"id": "r", "object": "response", "created_at": 1, "model": "m", "status": "completed"}
+                tools = {"parallel_tool_calls": False, "tool_choice": "auto", "tools": []}
+                body = json.dumps({**response, **tools, "output": [{**message, "content": [content]}]}).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+        server.shutdown()
+        server.server_close()
+
+    def test_sync_and_async_calls_can_be_mixed(self, api_base):
+        provider = OpenAIProvider(OpenAIConfiguration(api_key=SecretStr("fake-key"), api_base=api_base))
+        prompt = LLMInputPrompt(user_message="Test")
+
+        async def call_twice():
+            return [await provider.call_async(prompt, RetrievalEvaluationAnswer) for _ in range(2)]
+
+        responses = [
+            provider(prompt, RetrievalEvaluationAnswer),
+            *asyncio.run(call_twice()),
+            *asyncio.run(call_twice()),
+            provider(prompt, RetrievalEvaluationAnswer),
+        ]
+
+        assert [response.parsed_answer.score for response in responses] == [1] * 6

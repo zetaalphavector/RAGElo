@@ -26,8 +26,7 @@ class OllamaProvider(BaseLLMProvider):
         config: OllamaConfiguration,
         client: AsyncOpenAI | None = None,
     ):
-        super().__init__(config)
-        self.__ollama_client = client or self.__get_ollama_client(config)
+        super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[BaseModel]) -> LLMResponseType:
         """Calls the Ollama Local API asynchronously.
@@ -79,7 +78,7 @@ class OllamaProvider(BaseLLMProvider):
             messages = [*messages[:-1], {**last, "content": last["content"] + suffix}]
             call_kwargs["messages"] = messages
             call_kwargs["response_format"] = {"type": "json_object"}
-            answers = await self.__ollama_client.chat.completions.create(**call_kwargs)  # type: ignore
+            answers = await self._get_client().chat.completions.create(**call_kwargs)  # type: ignore
             if not answers.choices or not answers.choices[0].message or not answers.choices[0].message.content:
                 raise ValueError("Ollama did not return any completions.")
             raw_answer = answers.choices[0].message.content
@@ -92,7 +91,7 @@ class OllamaProvider(BaseLLMProvider):
 
         else:
             call_kwargs["response_format"] = response_schema
-            answers = await self.__ollama_client.chat.completions.parse(**call_kwargs)  # type: ignore
+            answers = await self._get_client().chat.completions.parse(**call_kwargs)  # type: ignore
             if not answers.choices or not answers.choices[0].message or not answers.choices[0].message.content:
                 raise ValueError("Ollama did not return any completions.")
             if answers.choices[0].message.parsed is None:
@@ -105,9 +104,5 @@ class OllamaProvider(BaseLLMProvider):
             usage = LLMUsage(input_tokens=answers.usage.prompt_tokens, output_tokens=answers.usage.completion_tokens)
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=parsed_answer, usage=usage)
 
-    @staticmethod
-    def __get_ollama_client(ollama_config: OllamaConfiguration) -> AsyncOpenAI:
-        return AsyncOpenAI(
-            base_url=ollama_config.api_base,
-            api_key="NotNeeded",
-        )
+    def _create_client(self) -> AsyncOpenAI:
+        return AsyncOpenAI(base_url=self.config.api_base, api_key="NotNeeded")

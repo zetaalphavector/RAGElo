@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import os
 from abc import ABC, abstractmethod
 from typing import Any, ClassVar, TypeVar, get_type_hints
@@ -9,7 +10,7 @@ from pydantic import BaseModel
 from ragelo.types.configurations import LLMProviderConfig
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.types import LLMProviderTypes
-from ragelo.utils import call_async_fn, warn_ignored_arguments
+from ragelo.utils import RAGELO_LOOP, call_async_fn, warn_ignored_arguments
 
 T_Schema = TypeVar("T_Schema", bound=BaseModel)
 
@@ -18,8 +19,30 @@ class BaseLLMProvider(ABC):
     config: LLMProviderConfig | None = None
     api_key_env_var: str = "OPENAI_API_KEY"
 
-    def __init__(self, config: LLMProviderConfig | None = None):
+    def __init__(self, config: LLMProviderConfig | None = None, client: Any = None):
         self.config = config
+        self.__user_client = client
+        self.__clients = {} if client else {RAGELO_LOOP: self._create_client()}
+
+    def _create_client(self) -> Any:
+        """Creates a client from the config."""
+        return None
+
+    def _get_client(self) -> Any:
+        """Returns the client for the running event loop.
+
+        The connections of a client only work in the event loop that opened them. If the user passed a client,
+        every loop gets that one.
+        """
+        if self.__user_client is not None:
+            return self.__user_client
+        loop = asyncio.get_running_loop()
+        client = self.__clients.get(loop)
+        if client is None:
+            client = self._create_client()
+            open_loops = {key: value for key, value in list(self.__clients.items()) if not key.is_closed()}
+            self.__clients = {**open_loops, loop: client}
+        return client
 
     def __call__(
         self,
