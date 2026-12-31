@@ -43,11 +43,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         self.ties: dict[str, int] = {}
         self.total_games: int = 0
         self.games_played: dict[str, int] = {}
-        self.computed: bool = False
         self.initial_score: int = self.config.initial_score
         self.k: int = self.config.elo_k
         self.std_dev: dict[str, float] = {}
-        self.games: list[tuple[str, str, str, str]] = []
         self.evaluations: list[tuple[str, str, str, str]] = []
 
     def run(self, experiment: Experiment) -> EloTournamentResult:
@@ -116,18 +114,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             self.games_played[agent_a] = self.games_played.get(agent_a, 0) + 1
             self.games_played[agent_b] = self.games_played.get(agent_b, 0) + 1
 
-        self.computed = True
         return agents_scores
-
-    def get_agent_losses(self, agent: str) -> list[tuple[str, str]]:
-        """For a given agent, returns a list of (qid, opponent) tuples where the agent lost."""
-        lost_games = []
-        for qid, agent_a, agent_b, winner in self.games:
-            if agent_b == agent and winner == "A":
-                lost_games.append((qid, agent_a))
-            elif agent_a == agent and winner == "B":
-                lost_games.append((qid, agent_b))
-        return lost_games
 
     def run_single_game(
         self,
@@ -185,7 +172,6 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             won, lost = (agent_a, agent_b) if winner == "A" else (agent_b, agent_a)
             self.wins[won] = self.wins.get(won, 0) + 1
             self.losses[lost] = self.losses.get(lost, 0) + 1
-        self.games.append((query.qid, agent_a, agent_b, winner))
         self.update_rankings(agent_a, agent_b, self.score_map[winner])
         self.total_games += 1
         if experiment is not None:

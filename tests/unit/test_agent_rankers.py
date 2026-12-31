@@ -68,25 +68,6 @@ class TestEloRanker:
         assert new_a == elo_ranker.initial_score
         assert new_b == elo_ranker.initial_score
 
-    def test_get_agent_losses(self, elo_ranker):
-        elo_ranker.games = [
-            ("q1", "agent_a", "agent_b", "A"),
-            ("q2", "agent_a", "agent_b", "B"),
-            ("q3", "agent_a", "agent_c", "A"),
-            ("q4", "agent_b", "agent_c", "C"),
-        ]
-        losses_a = elo_ranker.get_agent_losses("agent_a")
-        assert losses_a == [("q2", "agent_b")]
-
-        losses_b = elo_ranker.get_agent_losses("agent_b")
-        assert losses_b == [("q1", "agent_a")]
-
-        losses_c = elo_ranker.get_agent_losses("agent_c")
-        assert losses_c == [("q3", "agent_a")]
-
-        elo_ranker.games = [("q1", "agent_a", "agent_b", "A")]
-        assert elo_ranker.get_agent_losses("agent_a") == []
-
     def test_pairwise_game_reversed_deprecation_compatibility(self):
         answer_a = AgentAnswer(qid="0", agent="a_agent", text="A answer")
         answer_b = AgentAnswer(qid="0", agent="z_agent", text="Z answer")
@@ -108,7 +89,6 @@ class TestEloRanker:
         )
 
         assert (result.agent_a, result.agent_b, result.winner) == ("a_agent", "z_agent", "B")
-        assert elo_ranker.games == [("0", "a_agent", "z_agent", "B")]
         assert (elo_ranker.wins, elo_ranker.losses, elo_ranker.ties) == ({"z_agent": 1}, {"a_agent": 1}, {})
         assert elo_ranker.games_played == {"a_agent": 1, "z_agent": 1}
         assert elo_ranker.total_games == 1
@@ -193,7 +173,7 @@ class TestEloRanker:
         result = elo_ranker.add_agent_without_games(experiment, new_agent, get_answer_evaluator("pairwise", judge))
 
         assert result.scores[new_agent] > elo_ranker.initial_score
-        assert result.total_games == len(elo_ranker.games) == judge.calls / 2 > 0
+        assert result.total_games == judge.calls / 2 > 0
         assert result.wins[new_agent] == result.games_played[new_agent] == result.total_games
         games = [game for query in experiment for game in query.pairwise_games.values() if game.evaluations]
         assert len(games) == result.total_games
