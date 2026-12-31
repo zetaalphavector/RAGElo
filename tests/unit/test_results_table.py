@@ -1,4 +1,5 @@
 import csv
+import warnings
 
 import pytest
 
@@ -149,8 +150,11 @@ def test_a_reopened_experiment_has_the_same_table_and_tournaments(tmp_path):
     experiment.add_evaluation(None, TOURNAMENT)
     experiment.save()
 
-    reopened = Experiment.load("table", path)
+    with warnings.catch_warnings(record=True) as unclosed_files:
+        warnings.simplefilter("always", ResourceWarning)
+        reopened = Experiment.load("table", path)
 
+    assert unclosed_files == []
     assert reopened.get_results() == experiment.get_results()
     assert reopened.elo_tournaments == [TOURNAMENT]
 

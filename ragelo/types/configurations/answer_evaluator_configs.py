@@ -9,7 +9,7 @@ from ragelo.types.configurations.base_configs import BaseConfig, BaseEvaluatorCo
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.evaluables import Document
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import get_placeholders
+from ragelo.utils import get_placeholders, string_to_template
 
 
 class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
@@ -112,13 +112,13 @@ class CustomPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
 class CustomPromptAnswerEvaluatorConfig(BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.CUSTOM_PROMPT
     system_prompt: Template | None = Field(
-        default_factory=lambda: Template(
+        default_factory=lambda: string_to_template(
             "You are a helpful assistant tasked with evaluating the correctness of answers."
         ),
         description="The system prompt to use for the evaluator.",
     )
     user_prompt: Template = Field(
-        default_factory=lambda: Template(
+        default_factory=lambda: string_to_template(
             "retrieved documents: {% for document in documents %}{{document.text}}\n{% endfor %} "
             "query: {{query.query}} answer: {{answer.text}}"
         ),

@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 QUERY_ID_COLUMNS = ("query_id", "qid", "question_id", "q_id", "queryid", "questionid")
-DOCUMENT_ID_COLUMNS = ("document_id", "did", "d_id", "documentid", "passage_id", "pid", "p_id", "passageid")
+DOCUMENT_ID_COLUMNS = ("document_id", "did", "doc_id", "d_id", "documentid", "passage_id", "pid", "p_id", "passageid")
 
 
 class Experiment:
@@ -378,16 +378,14 @@ class Experiment:
             if query_id and answer.qid != query_id:
                 logger.warning(f"Query ID mismatch. Using ID from answer object: {answer.qid}")
             query_id = answer.qid
-        else:
+        if query_id not in self.queries:
+            raise ValueError(f"Query {query_id} not found in queries")
+        if isinstance(answer, str):
             if agent is None:
                 agent = f"agent_{len(self.queries[query_id].answers) + 1}"
                 logger.info(f"Agent not provided. Using default agent name: {agent}.")
-            if query_id is None:
-                raise ValueError("Query ID not provided")
             answer = AgentAnswer(qid=query_id, agent=agent, text=answer)
 
-        if query_id not in self.queries:
-            raise ValueError(f"Query {query_id} not found in queries")
         added = self.queries[query_id].add_agent_answer(answer, force=force, exist_ok=exist_ok)
         if added and should_save:
             self.save()
@@ -1132,8 +1130,9 @@ class Experiment:
     def _load_results_from_cache(self, cache_path: Path | None):
         if cache_path is None:
             return
-        assert cache_path.is_file()
-        for line in cache_path.open():
+        with cache_path.open() as f:
+            lines = f.readlines()
+        for line in lines:
             try:
                 result = json.loads(line)
             except json.JSONDecodeError as e:

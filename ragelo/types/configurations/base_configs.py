@@ -42,18 +42,21 @@ class Configuration(BaseModel):
         return config
 
 
-class BaseConfig(Configuration):
+class OutputConfig(Configuration):
     model_config = ConfigDict(populate_by_name=True)
 
-    force: bool = Field(
-        default=False,
-        description="Evaluate again, even if an evaluation already exists.",
-    )
     rich_print: bool = Field(default=False, description="Use rich to print colorful outputs.")
     show_results: bool = Field(
         default=False,
         description="Whether to render evaluation result tables and summaries to the console.",
         validation_alias=AliasChoices("show_results", "verbose"),
+    )
+
+
+class BaseConfig(OutputConfig):
+    force: bool = Field(
+        default=False,
+        description="Evaluate again, even if an evaluation already exists.",
     )
     llm_provider_name: str = Field(default="openai", description="The name of the LLM provider to be used.")
     use_progress_bar: bool = Field(
@@ -112,6 +115,8 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
     def check_system_prompt_and_user_prompt(cls, v: str | Template | None) -> Template | None:
         if isinstance(v, str):
             return string_to_template(v)
+        if isinstance(v, Template) and not hasattr(v, "_ragelo_source"):
+            raise ValueError("Pass the prompt as a string. RAGElo cannot read the text of a jinja2.Template")
         return v
 
     @field_validator("user_prompt", mode="after")

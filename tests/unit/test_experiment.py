@@ -874,6 +874,15 @@ class TestExperiment:
 
         assert {query.qid: query.query for query in empty_experiment} == expected
 
+    def test_documents_with_a_doc_id_column_are_read(self, empty_experiment, tmp_path):
+        path = tmp_path / "documents.csv"
+        path.write_text("qid,doc_id,document\n0,d1,Text\n")
+        empty_experiment.add_query("A?", "0")
+
+        empty_experiment.add_documents_from_csv(str(path))
+
+        assert list(empty_experiment["0"].retrieved_docs) == ["d1"]
+
     @pytest.mark.parametrize(
         ("method", "header", "options", "missing"),
         [

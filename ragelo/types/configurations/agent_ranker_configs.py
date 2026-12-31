@@ -1,9 +1,9 @@
 from pydantic import Field
 
-from ragelo.types.configurations.base_configs import BaseConfig
+from ragelo.types.configurations.base_configs import OutputConfig
 
 
-class AgentRankerConfig(BaseConfig):
+class AgentRankerConfig(OutputConfig):
     ranker_name: str = Field(default="elo", description="The name of the agent ranker")
     evaluator_name: str | None = Field(
         default=None,

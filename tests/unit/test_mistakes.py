@@ -1,4 +1,5 @@
 import pytest
+from jinja2 import Template
 
 from ragelo import (
     Experiment,
@@ -75,6 +76,34 @@ def test_agents_without_evaluated_games_are_named(one_agent, llm_provider_mock, 
     one_agent.add_agent_answer("Salvador.", "agent3", "q0")
     get_agent_ranker("elo").run(one_agent)
     assert "without evaluated games: agent3" in caplog.text
+
+
+def test_the_ranker_reports_that_all_games_failed(one_agent, llm_provider_mock):
+    one_agent.add_agent_answer("Rio.", "agent2", "q0")
+    llm_provider_mock.async_call_mocker.side_effect = RuntimeError("401 invalid key")
+    with pytest.warns(UserWarning, match="401 invalid key"):
+        get_answer_evaluator("pairwise", llm_provider_mock).evaluate_experiment(one_agent)
+    with pytest.raises(ValueError, match="401 invalid key"):
+        get_agent_ranker("elo").run(one_agent)
+
+
+@pytest.mark.parametrize("option", ["force", "n_threads", "llm_provider_name", "use_progress_bar"])
+def test_the_ranker_rejects_options_of_the_judge(option):
+    with pytest.raises(TypeError, match=option):
+        get_agent_ranker("elo", **{option: 1})
+
+
+@pytest.mark.parametrize("agent", [None, "agent1"])
+def test_an_answer_to_an_unknown_query_raises(one_agent, agent):
+    with pytest.raises(ValueError, match="missing"):
+        one_agent.add_agent_answer("Brasília.", agent, "missing")
+
+
+@pytest.mark.parametrize("prompt", ["system_prompt", "user_prompt"])
+def test_a_jinja_template_as_a_prompt_raises(llm_provider_mock, prompt):
+    template = Template("{{ query.query }} {{ answer.text }}")
+    with pytest.raises(ValueError, match="as a string"):
+        get_answer_evaluator("custom_prompt", llm_provider_mock, **{prompt: template})
 
 
 def test_an_unknown_agent_cannot_be_ranked(one_agent, llm_provider_mock):
