@@ -55,6 +55,7 @@ dev = [
     "typesafe-sdk>=0.7.0",
     "ir-measures[pyndeval]>=0.4.3",
     "scipy>=1.10",
+    "pandas>=2.0",
 ]
 
 [project.scripts]
@@ -102,7 +103,6 @@ enabled = true
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
-    "requires_openai: marks tests as requiring a valid OpenAI api key (deselect with '-m \"not requires_openai\"')",
     "requires_anthropic: marks tests as requiring a valid Anthropic api key (deselect with '-m \"not requires_anthropic\"')",
     "requires_typesafe: marks tests as requiring a valid TypeSafe api key (deselect with '-m \"not requires_typesafe\"')",
     "serial",

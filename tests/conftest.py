@@ -46,12 +46,6 @@ from ragelo.utils import string_to_template
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--runopenai",
-        action="store_true",
-        default=False,
-        help="run tests that requires an OpenAI API key",
-    )
-    parser.addoption(
         "--runanthropic",
         action="store_true",
         default=False,
@@ -66,11 +60,6 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
-    if not config.getoption("--runopenai"):
-        skip_openai = pytest.mark.skip(reason="need --runopenai option to run")
-        for item in items:
-            if "requires_openai" in item.keywords:
-                item.add_marker(skip_openai)
     if not config.getoption("--runanthropic"):
         skip_anthropic = pytest.mark.skip(reason="need --runanthropic option to run")
         for item in items:

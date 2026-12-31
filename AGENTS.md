@@ -163,7 +163,8 @@ If you can't find an existing pattern, that's a signal to ask before inventing o
 - Use `pytest` with `pytest-asyncio` and `pytest-mock`.
 - `MockLLMProvider` in `tests/conftest.py` returns deterministic responses based on the requested Pydantic schema — use it for all evaluator tests.
 - The `experiment` fixture loads test data from `tests/data/` (2 queries, 4 docs, 2 agents) — prefer using it over creating ad-hoc test data.
-- OpenAI integration tests are gated with `@pytest.mark.requires_openai` — they only run when `--runopenai` is passed.
+- `tests/unit/test_readme.py` runs every Python example in the README with a fake judge. An example must run after the ones above it.
+- Tests that call a real API have the marker `requires_anthropic` or `requires_typesafe`. They only run with `--runanthropic` or `--runtypesafe`.
 
 ### Style
 

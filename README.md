@@ -180,11 +180,35 @@ experiment.get_results("results.csv")  # Writes a CSV file
 df = pandas.DataFrame(experiment.get_results())  # Or use the rows directly
 ```
 
+To load the queries, documents and answers from CSV files with [these columns](#-cli-quickstart):
+
+```python
+from ragelo import Experiment, get_answer_evaluator
+
+csv_experiment = Experiment("my_csv_experiment")  # Opens the saved experiment if there is one
+csv_experiment.add_queries_from_csv("tests/data/queries.csv")
+csv_experiment.add_documents_from_csv("tests/data/documents.csv")
+csv_experiment.add_agent_answers_from_csv("tests/data/answers.csv")
+
+evaluator = get_answer_evaluator("pairwise", llm_provider="openai")
+evaluator.evaluate_experiment(csv_experiment)
+```
+
+You can run this again after an error, or after you add rows to the files. RAGElo evaluates only what does not have an evaluation yet.
+
 In async code, add `_async` to the name of the method. The arguments are the same:
 
 ```python
-result = await retrieval_evaluator.evaluate_async(query, document)
-failures = await answer_evaluator.evaluate_experiment_async(experiment)
+import asyncio
+
+from ragelo import get_retrieval_evaluator
+
+async def main():
+    evaluator = get_retrieval_evaluator("reasoner", llm_provider="openai")
+    result = await evaluator.evaluate_async(query="What is the capital of France?", document="Paris is the capital.")
+    print(result.score)
+
+asyncio.run(main())
 ```
 
 ### 📝 Rubric-based evaluators
@@ -726,8 +750,7 @@ Evaluating retrieval metrics (optional, requires `pip install 'ragelo[eval]'`):
 ```python
 from ragelo import Experiment
 
-exp = Experiment(experiment_name="my_exp", save_on_disk=False)
-# load queries/docs/answers and evaluations...
+exp = Experiment("keyword_vs_hybrid")  # Opens the experiment that compares two retrieval systems
 exp.evaluate_retrieval(metrics=["Precision@10", "nDCG@10"], relevance_threshold=1)
 ```
 
