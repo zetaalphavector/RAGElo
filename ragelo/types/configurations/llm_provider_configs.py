@@ -30,7 +30,7 @@ class OpenAIConfiguration(LLMProviderConfig):
         default=None, description="The URL of the API. Set it for Azure, or for another API that works like OpenAI."
     )
     api_version: str | None = Field(default=None, description="The version of the API. Only used for Azure.")
-    model: str = Field(default="gpt-5.6-luna", description="The name of the model.")
+    model: str = Field(default="gpt-6-luna", description="The name of the model.")
 
 
 class VercelConfiguration(OpenAIConfiguration):

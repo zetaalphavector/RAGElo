@@ -141,7 +141,7 @@ experiment.add_agent_answer(
 llm_provider = get_llm_provider("openai", model="gpt-6-luna")
 
 # Or use the Instructor provider to run evaluations against Anthropic Claude (requires pip install 'ragelo[instructor]' anthropic):
-# llm_provider = get_llm_provider("instructor", model="anthropic/claude-sonnet-4-20250514")
+# llm_provider = get_llm_provider("instructor", model="anthropic/claude-sonnet-5-6")
 
 retrieval_evaluator = get_retrieval_evaluator("reasoner", llm_provider, rich_print=True)
 answer_evaluator = get_answer_evaluator("pairwise", llm_provider, rich_print=True)
