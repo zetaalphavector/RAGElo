@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from ragelo import get_answer_evaluator, get_retrieval_evaluator
+from ragelo import RetrievedDocument, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.agent_rankers.elo_ranker import EloRanker
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RetrievalEvaluationAnswer
@@ -210,6 +210,33 @@ class TestEloRanker:
         elo_ranker.run(experiment)
         elo_ranker.run_single_game(queries[0], "agent1", "agent2", first)
         assert elo_ranker.wins == {"agent1": len(experiment)}
+
+    def test_a_game_needs_two_agents(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1")
+        judge = Judge("agent1")
+        with pytest.raises(ValueError, match="two different agents"):
+            elo_ranker.run_single_game(
+                next(iter(experiment)), "agent1", "agent1", get_answer_evaluator("pairwise", judge)
+            )
+        assert judge.calls == 0
+
+    def test_the_agent_can_return_retrieved_documents(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1")
+
+        async def ask(qid, text):
+            documents = [
+                RetrievedDocument(did="second", text="two", score=0.5),
+                RetrievedDocument(did="first", text="one", score=0.8, metadata={"page": 1}),
+            ]
+            return "Text of new.", documents
+
+        evaluator = get_answer_evaluator("pairwise", Judge("new"))
+        elo_ranker.add_agent_without_games(experiment, "new", evaluator, agent_callable=ask)
+
+        query = next(query for query in experiment if "new" in query.answers)
+        assert query.get_runs(["new"]) == {"new": {query.qid: {"second": 0.5, "first": 0.8}}}
+        document = query.retrieved_docs["first"]
+        assert (document.text, document.metadata) == ("one", {"page": 1})
 
     def test_the_number_of_parallel_games_is_limited(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "agent2", "new")

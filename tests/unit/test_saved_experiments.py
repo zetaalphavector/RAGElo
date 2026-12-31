@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
-from ragelo.types.results import EloTournamentResult
+from ragelo.types.answer_formats import RetrievalEvaluationAnswer
+from ragelo.types.results import EloTournamentResult, RetrievalEvaluatorResult
 
 
 def build(path, name="saved", **options):
@@ -341,3 +342,31 @@ def test_an_evaluator_can_have_the_name_of_a_tournament(tmp_path, llm_provider_m
     evaluate(build(tmp_path / "one.json"), llm_provider_mock, name="EloTournament")
 
     assert count(Experiment("saved", tmp_path / "one.json")) == 1
+
+
+def test_changes_of_another_experiment_object_are_reported(tmp_path, caplog):
+    path = tmp_path / "one.json"
+    path.touch()
+    first = build(path)
+    second = Experiment("saved", path)
+    first.save()
+    first.add_query("question", query_id="new")
+    assert "Another process" not in caplog.text
+
+    second.save()
+    second.save()
+    assert caplog.text.count("Another process or another Experiment object changed") == 1
+
+
+def test_evaluations_can_be_added_while_others_are_saved(tmp_path):
+    experiment = build(tmp_path / "one.json")
+    document = experiment["q"].retrieved_docs["d"]
+
+    def add(number):
+        answer = RetrievalEvaluationAnswer(reasoning="", score=1)
+        result = RetrievalEvaluatorResult(qid="q", did="d", evaluator_name=f"judge{number}", answer=answer)
+        experiment.add_evaluation((experiment["q"], document), result, should_print=False)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(add, range(300)))
+    assert count(Experiment("saved", tmp_path / "one.json")) == 300

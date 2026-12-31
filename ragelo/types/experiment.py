@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import functools
+import hashlib
 import json
 import logging
 import re
@@ -124,6 +125,7 @@ class Experiment:
         self.experiment_name = experiment_name
         self.queries: dict[str, Query] = {}
         self.__saved_results: dict[int, EvaluatorResult | EloTournamentResult] = {}
+        self.__saved_version: str | None = None
         self.elo_tournaments: list[EloTournamentResult] = []
         self.rich_print = rich_print
         self.save_on_disk = save_on_disk
@@ -141,6 +143,7 @@ class Experiment:
             self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
             if not self.save_path.exists():
                 self.evaluations_cache_path.touch()
+            self.__saved_version = self.__get_version(self.save_path)
         else:
             logger.info("The experiment is not saved to disk, because `save_on_disk` is False.")
         if self.save_path and self.save_path.is_file() and self.save_path.stat().st_size > 0:
@@ -170,6 +173,7 @@ class Experiment:
                 self.evaluations_cache_path.write_text("")
         self.save()
 
+    @one_thread_at_a_time
     def add_query(
         self,
         query: Query | str,
@@ -246,6 +250,7 @@ class Experiment:
         if docs:
             self.save()
 
+    @one_thread_at_a_time
     def add_retrieved_doc(
         self,
         doc: Document | str,
@@ -390,6 +395,7 @@ class Experiment:
             logger.info(f"Added {added} out of {len(answers)} answers. Use force=True to overwrite existing answers.")
         return added
 
+    @one_thread_at_a_time
     def add_agent_answer(
         self,
         answer: AgentAnswer | str,
@@ -436,6 +442,7 @@ class Experiment:
             self.save()
         return added
 
+    @one_thread_at_a_time
     def add_evaluation(
         self,
         eval_tuple: tuple[Query, Evaluable] | None,
@@ -725,6 +732,12 @@ class Experiment:
         if output_path and self.__is_trec(output_format):
             output_path = Path(output_path)
             output_path.mkdir(parents=True, exist_ok=True)
+            names = {agent.casefold(): agent for agent in runs_by_agent}
+            if same := [agent for agent in runs_by_agent if names[agent.casefold()] != agent]:
+                raise ValueError(
+                    f"The agents {same[0]} and {names[same[0].casefold()]} have the same file name on some systems. "
+                    "Export them one by one with `agents`, to different folders."
+                )
             for agent, run in runs_by_agent.items():
                 rows = (
                     (qid, "Q0", did, rank, score, self.__encode_name(agent))
@@ -860,7 +873,20 @@ class Experiment:
         output_dict["experiment_name"] = self.experiment_name
         output_dict["elo_tournaments"] = [tournament.model_dump() for tournament in self.elo_tournaments]
 
+        is_own_file = self.save_path is not None and output_path.resolve() == self.save_path.resolve()
+        if is_own_file and self.__get_version(output_path) != self.__saved_version:
+            logger.warning(
+                f"Another process or another Experiment object changed {output_path}. Its changes are overwritten. Use one "
+                "Experiment object for each file."
+            )
         self.__write_file(output_path, [json.dumps(output_dict, indent=4, ensure_ascii=False, default=to_json_value)])
+        if is_own_file:
+            self.__saved_version = self.__get_version(output_path)
+
+    @staticmethod
+    def __get_version(path: Path) -> str | None:
+        """Returns a hash of the file, or None if it does not exist."""
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
 
     @staticmethod
     def __get_results_path(path: Path) -> Path:

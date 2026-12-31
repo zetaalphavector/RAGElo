@@ -200,8 +200,9 @@ nothing for such a query, the query counts as 0. `evaluate_retrieval` does the s
 - **Forked processes:** the sync methods hang in a process made with `os.fork()`. The async methods work.
 - **Citation quality:** the judge sees the retrieved documents, but not the tool calls and files of the agent. It cannot
   check an excerpt from a source that is only there.
-- **Several processes:** only one process can use an experiment at a time. The last one that saves replaces the file, and
-  the queries, answers and rubrics of the others are lost.
+- **Several processes:** only one process and one `Experiment` object can use a file at a time. The last one that saves
+  replaces the file, and the queries, answers and rubrics added by the others are lost. A warning is logged. Several
+  threads can share one `Experiment` object.
 - **Overlapping runs:** if two runs of the same evaluator overlap, an item can be evaluated twice. The last evaluation
   is stored. Two rubric evaluators can also generate a rubric twice. Both use the first one.
 - **Retrievers without results:** a retriever that finds no documents for any query is not in the metrics. A warning is

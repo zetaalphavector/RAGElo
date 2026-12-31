@@ -221,8 +221,13 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             ) from error
 
     async def __evaluate(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> T_Result:
-        """Returns a new evaluation with its fingerprint."""
+        """Returns a new evaluation with its fingerprint.
+
+        The rubric is copied first. If it is edited during the evaluation, the result still has the criteria that the
+        judge saw.
+        """
         fingerprint = self._compute_fingerprint(query, prompts)
+        query = query.model_copy(update={"rubric": [criterion.model_copy(deep=True) for criterion in query.rubric]})
         result = await self._evaluate_prompts(query, evaluable, prompts)
         result.fingerprint = fingerprint
         return result

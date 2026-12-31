@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from ragelo.agent_rankers.base_agent_ranker import AgentRanker, AgentRankerFactory
+from ragelo.retrievers import RetrievedDocument
 from ragelo.types import EloTournamentResult, Experiment
 from ragelo.types.configurations import EloAgentRankerConfig
 from ragelo.types.evaluables import AgentAnswer, Document
@@ -337,10 +338,13 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 logger.warning(f"Agent {agent} has no answer for query {query.qid}: {describe_exception(error)}")
                 return
             for document in documents or []:
-                if isinstance(document, Document):
-                    experiment.add_retrieved_doc(document, query_id=query.qid, exist_ok=True, agent=agent)
-                else:
-                    experiment.add_retrieved_doc(str(document), query.qid, str(document), agent=agent, exist_ok=True)
+                score = None
+                if isinstance(document, RetrievedDocument):
+                    score = document.score
+                    document = Document(qid=query.qid, **document.model_dump(exclude={"score"}))
+                elif not isinstance(document, Document):
+                    document = Document(qid=query.qid, did=str(document), text=str(document))
+                experiment.add_retrieved_doc(document, query.qid, score=score, agent=agent, exist_ok=True)
             experiment.add_agent_answer(AgentAnswer(qid=query.qid, agent=agent, text=str(text)))
 
         missing = {query.qid: query for query in queries if agent not in query.answers}

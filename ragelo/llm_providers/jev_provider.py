@@ -81,7 +81,8 @@ class JevProvider(BaseLLMProvider):
             with contextlib.suppress(Exception):
                 responses = await self.__ask_together(prompts)
         if not responses:
-            responses = await asyncio.gather(*(self.__ask(prompt) for prompt in prompts), return_exceptions=True)
+            waiting = [(prompt, future) for prompt, future in waiting if not future.done()]
+            responses = await asyncio.gather(*(self.__ask(prompt) for prompt, _ in waiting), return_exceptions=True)
         for (_, future), response in zip(waiting, responses):
             if future.done():
                 continue

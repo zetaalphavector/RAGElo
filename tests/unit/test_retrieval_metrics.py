@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from ragelo import Criterion, Document, Experiment, RetrievedDocument
+from ragelo import Criterion, Document, Experiment, RetrievedDocument, get_retrieval_evaluator
 from ragelo.measures import UNADDRESSED_DOC_PREFIX, paired_permutation_pvalue
 from ragelo.types.answer_formats import (
     CriterionEvaluationPointwise,
@@ -11,6 +11,7 @@ from ragelo.types.answer_formats import (
     RetrievalEvaluationAnswer,
     RubricCoverageAnswerFormat,
 )
+from ragelo.types.formats import LLMResponseType
 from ragelo.types.results import RetrievalEvaluatorResult
 
 
@@ -313,3 +314,50 @@ def test_a_new_order_without_scores_is_reported(experiment, caplog):
 
     query.add_retrieved_docs([second, first], agent="a")
     assert "already has another ranking from agent a" in caplog.text
+
+
+def test_a_new_ranking_of_the_same_documents_keeps_their_evaluations(experiment):
+    query = experiment["q0"]
+    query.add_ranking("a", [Document(qid="q0", did=did, text=did) for did in "bc"], [0.9, 0.8])
+    query.add_ranking("other", list(query.retrieved_docs.values()))
+    for did, document in query.retrieved_docs.items():
+        answer = RetrievalEvaluationAnswer(reasoning="", score=1)
+        query.add_evaluation(
+            document, RetrievalEvaluatorResult(qid="q0", did=did, evaluator_name="reasoner", answer=answer)
+        )
+    stored = list(query.retrieved_docs.values())
+
+    for documents in (stored, [document.model_copy(deep=True) for document in stored]):
+        assert query.add_ranking("a", documents, [0.85, 0.95], force=True)
+        assert query.get_runs()["a"]["q0"] == {"b": 0.85, "c": 0.95}
+        assert query.get_runs()["other"]["q0"] == {"b": 1, "c": 0.5}
+        assert query.add_ranking("a", documents, [0.95, 0.85], force=True)
+        assert query.get_runs()["a"]["q0"] == {"b": 0.95, "c": 0.85}
+        assert all(document.evaluations for document in query.retrieved_docs.values())
+
+
+def test_a_rubric_edited_during_an_evaluation_does_not_change_the_result(experiment, llm_provider_mock):
+    query = experiment["q0"]
+    query.rubric = [Criterion(criterion_name="color", short_question="Is it red?")]
+    query.add_retrieved_doc(Document(qid="q0", did="d", text="red"), agent="a")
+
+    async def edit(prompt, schema):
+        query.rubric[0].short_question = "Is it blue?"
+        return LLMResponseType(raw_answer="", parsed_answer=schema(reasoning="", color=True))
+
+    llm_provider_mock.async_call_mocker.side_effect = edit
+    get_retrieval_evaluator("rubric_coverage", llm_provider_mock).evaluate_experiment(experiment)
+
+    [criterion] = query.retrieved_docs["d"].evaluations["rubric_coverage"].answer.criteria
+    assert criterion.criterion.short_question == "Is it red?"
+    assert experiment.get_rubric_qrels() == []
+
+
+def test_agents_that_need_the_same_file_are_refused(experiment, tmp_path):
+    for agent in ("BM25", "bm25"):
+        experiment.add_retrieved_doc("text", "q0", "d", agent=agent)
+
+    with pytest.raises(ValueError, match="BM25 and bm25 have the same file name"):
+        experiment.get_runs(output_path=tmp_path / "all")
+    experiment.get_runs(["bm25"], output_path=tmp_path / "one")
+    assert (tmp_path / "one" / "bm25.run").is_file()

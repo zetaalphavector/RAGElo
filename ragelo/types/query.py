@@ -263,21 +263,25 @@ class Query(BaseModel):
             documents, scores = [document for document, _ in pairs], [score for _, score in pairs]
         ranked = [document for document in self.retrieved_docs.values() if agent in document.retrieved_by]
         ranked.sort(key=lambda document: document.retrieved_by[agent], reverse=True)
+        ranking = {document.did: document.retrieved_by[agent] for document in ranked}
         if force:
-            for document in ranked:
-                del document.retrieved_by[agent]
-        elif [document.did for document in ranked] != [document.did for document in documents[: len(ranked)]]:
+            ranking = {}
+        elif list(ranking) != [document.did for document in documents[: len(ranked)]]:
             return False
-        used_scores = self.__get_scores(agent)
+        used_scores = set(ranking.values())
         last_score = min(used_scores, default=math.inf)
         new_scores: Sequence[float | None] = scores or [None] * len(documents)
         for document, score in zip(documents, new_scores):
-            self.add_retrieved_doc(document, force=force, exist_ok=exist_ok)
-            stored = self.retrieved_docs[document.did]
-            if agent not in stored.retrieved_by:
+            if self.retrieved_docs.get(document.did) is not document:
+                self.add_retrieved_doc(document, force=force, exist_ok=exist_ok)
+            if document.did not in ranking:
                 last_score = choose_score(None if score is None else min(score, last_score), used_scores)
-                stored.retrieved_by[agent] = last_score
+                ranking[document.did] = last_score
                 used_scores.add(last_score)
+        for document in self.retrieved_docs.values():
+            document.retrieved_by.pop(agent, None)
+        for did, score in ranking.items():
+            self.retrieved_docs[did].retrieved_by[agent] = score
         return True
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:
@@ -344,6 +348,8 @@ class Query(BaseModel):
         return self.pairwise_games.get(get_game_id(agent_a, agent_b))
 
     def add_pairwise_game(self, agent_a: str, agent_b: str) -> PairwiseGame:
+        if agent_a == agent_b:
+            raise ValueError(f"A game needs two different agents, not {agent_a} twice.")
         game = PairwiseGame(
             qid=self.qid,
             agent_a_answer=self.answers[agent_a],

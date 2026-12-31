@@ -531,6 +531,32 @@ class TestJevBatching:
             evaluator.evaluate_all_evaluables(self.query("q", [0.9]))
         assert len(requests) == 1
 
+    def test_a_cancelled_evaluation_is_not_asked_again_after_a_failed_batch(self):
+        requests: list[dict[str, Any]] = []
+        provider = self.provider(requests, fail_merged=True, batch_wait=0)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=provider)
+        query = self.query("q", [0.9, 0.1])
+        ask = provider._request
+
+        async def cancel_the_first() -> Any:
+            tasks: list[asyncio.Future[Any]] = []
+
+            async def cancel_and_ask(state, questions):
+                if isinstance(state, dict):
+                    tasks[0].cancel()
+                    await asyncio.sleep(0)
+                return await ask(state, questions)
+
+            provider._request = cancel_and_ask
+            tasks += [
+                asyncio.ensure_future(evaluator.evaluate_async(query, document))
+                for document in query.retrieved_docs.values()
+            ]
+            return await asyncio.wait_for(tasks[1], timeout=2)
+
+        assert call_async_fn(cancel_the_first).answer.score == 0.2
+        assert ["p=0.9" in str(request) for request in requests] == [True, False]
+
     def test_the_rubrics_option_works_for_one_document(self):
         rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
         evaluator = get_retrieval_evaluator("jev_rubric_coverage", self.provider([]), rubrics={"q": rubric})
