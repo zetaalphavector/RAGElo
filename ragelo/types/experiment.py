@@ -880,7 +880,7 @@ class Experiment:
         query_text_col: str = "query",
         exist_ok: bool = False,
     ):
-        read_queries = set()
+        known_queries = len(self.queries)
         rows = read_csv(
             file_path,
             optional=() if query_id_col else ("qid",),
@@ -889,14 +889,11 @@ class Experiment:
         )
         for idx, (row, metadata) in enumerate(rows):
             qid = row["qid"] or f"query_{idx}"
-            if qid in read_queries or qid in self.queries:
-                if not exist_ok:
-                    logger.warning(f"Query with ID {qid} already read. Skipping")
+            if qid in self.queries and exist_ok:
                 continue
-            self.queries[qid] = Query(qid=qid, query=row["query"], metadata=metadata)
-            read_queries.add(qid)
-        if len(read_queries) > 0:
-            logger.info(f"Loaded {len(read_queries)} queries from {file_path}")
+            self.add_query(Query(qid=qid, query=row["query"], metadata=metadata), should_save=False)
+        if added := len(self.queries) - known_queries:
+            logger.info(f"Loaded {added} queries from {file_path}")
             self.save()
 
     def add_documents_from_csv(

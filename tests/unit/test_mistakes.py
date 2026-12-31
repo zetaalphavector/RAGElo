@@ -51,6 +51,18 @@ def test_a_known_query_with_a_new_text_warns(one_agent, caplog):
     assert one_agent["q0"].query == "What is the capital of Brazil?"
 
 
+def test_only_a_changed_query_in_a_csv_file_warns(tmp_path, caplog):
+    experiment = Experiment("csv", save_on_disk=False)
+    path = tmp_path / "queries.csv"
+    path.write_text("qid,query\nq0,What is the capital of Brazil?\nq1,What is the capital of France?\n")
+    experiment.add_queries_from_csv(str(path))
+    experiment.add_queries_from_csv(str(path))
+    assert not caplog.records
+    path.write_text("qid,query\nq0,What is the capital of Peru?\nq1,What is the capital of France?\n")
+    experiment.add_queries_from_csv(str(path))
+    assert [("q0" in record.message, "q1" in record.message) for record in caplog.records] == [(True, False)]
+
+
 def test_missing_relevance_scores_warn_once(one_agent, llm_provider_mock, caplog):
     evaluator = get_answer_evaluator(
         "custom_prompt",
