@@ -123,7 +123,8 @@ def test_a_failed_check_does_not_stop_the_other_evaluations(experiment, llm_prov
     for query, evidence in zip(experiment, ("Broken", "Paris")):
         query.rubric = [Criterion(criterion_name="cited", short_question="Is it?", evidence=[evidence])]
     llm_provider_mock.async_call_mocker.side_effect = fail_one_check
-    evaluator = get_answer_evaluator(name, llm_provider_mock, evidence_recall=True, rich_pairwise_output=False)
+    options = {"rich_pairwise_output": False} if name == "rubric_pairwise" else {}
+    evaluator = get_answer_evaluator(name, llm_provider_mock, evidence_recall=True, **options)
 
     with pytest.warns(UserWarning, match="401 invalid key"):
         failures = evaluator.evaluate_experiment(experiment)

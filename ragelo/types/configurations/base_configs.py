@@ -1,4 +1,3 @@
-import warnings
 from typing import Any, Self
 
 from jinja2 import Template
@@ -12,7 +11,7 @@ from ragelo.utils import get_placeholders, string_to_template
 class Configuration(BaseModel):
     @model_validator(mode="before")
     @classmethod
-    def warn_about_unknown_options(cls, options: Any) -> Any:
+    def reject_unknown_options(cls, options: Any) -> Any:
         if not isinstance(options, dict):
             return options
         known = set(cls.model_fields)
@@ -20,10 +19,9 @@ class Configuration(BaseModel):
             if isinstance(field.validation_alias, AliasChoices):
                 known.update(str(alias) for alias in field.validation_alias.choices)
         if unknown := sorted(options.keys() - known):
-            warnings.warn(
-                f"{cls.__name__} ignores the options it does not know: {', '.join(unknown)}. "
-                f"Valid options: {', '.join(sorted(known))}",
-                stacklevel=3,
+            raise TypeError(
+                f"{cls.__name__} does not have these options: {', '.join(unknown)}. "
+                f"Valid options: {', '.join(sorted(known))}"
             )
         return options
 

@@ -2,7 +2,6 @@ import asyncio
 import json
 import os
 import threading
-import warnings
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, MagicMock
 
@@ -275,31 +274,19 @@ class TestExternalAdapterProvider:
 
 
 class TestLLMProviderFactoryArguments:
-    def test_an_unknown_argument_is_ignored_with_a_warning_that_names_it(self):
-        from ragelo.llm_providers import get_llm_provider
+    def test_an_unknown_option_is_an_error_that_lists_the_valid_ones(self, llm_provider_mock):
+        from ragelo import get_agent_ranker, get_answer_evaluator, get_llm_provider, get_retrieval_evaluator
 
-        with pytest.warns(UserWarning, match="OpenAIConfiguration ignores .* model_name, temprature"):
-            provider = get_llm_provider("openai", api_key="fake_key", model_name="gpt-4o", temprature=0)
-        assert provider.config.temperature is None
-
-    def test_components_sharing_one_set_of_arguments_are_told_what_each_ignores(self, llm_provider_mock):
-        from ragelo import get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
-
-        shared = {"llm_provider": llm_provider_mock, "rich_print": True, "include_raw_documents": True}
-        with pytest.warns(UserWarning, match="ReasonerEvaluatorConfig ignores .* include_raw_documents"):
-            get_retrieval_evaluator("reasoner", **shared)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            evaluator = get_answer_evaluator("pairwise", verbose=True, **shared)
-        assert evaluator.config.include_raw_documents and evaluator.config.show_results
-        with pytest.warns(UserWarning, match="EloAgentRankerConfig ignores .* k\\. Valid options: .*elo_k"):
-            assert get_agent_ranker("elo", k=64).config.elo_k == 32
-
-    def test_a_config_object_warns_about_unknown_options(self):
-        for config_class, options in ((ReasonerEvaluatorConfig, {}), (OpenAIConfiguration, {"api_key": "fake_key"})):
-            with pytest.warns(UserWarning, match=f"{config_class.__name__} ignores .* n_processes") as caught:
-                config_class(n_processes=20, **options)
-            assert caught[0].filename == __file__
+        with pytest.raises(TypeError, match="OpenAIConfiguration .* model_name, temprature\\. Valid") as error:
+            get_llm_provider("openai", api_key="fake_key", model_name="gpt-4o", temprature=0)
+        assert "fake_key" not in str(error.value)
+        with pytest.raises(TypeError, match="EloAgentRankerConfig .* k\\. Valid options: .*elo_k"):
+            get_agent_ranker("elo", k=64)
+        with pytest.raises(TypeError, match="ReasonerEvaluatorConfig .* include_raw_documents\\. Valid"):
+            get_retrieval_evaluator("reasoner", llm_provider_mock, include_raw_documents=True)
+        with pytest.raises(TypeError, match="ReasonerEvaluatorConfig .* n_processes\\. Valid"):
+            ReasonerEvaluatorConfig(n_processes=20)
+        assert get_answer_evaluator("pairwise", llm_provider_mock, verbose=True).config.show_results
 
     def test_evaluator_factory_routes_shared_arguments(self):
         from ragelo import get_retrieval_evaluator
