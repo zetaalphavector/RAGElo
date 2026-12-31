@@ -213,6 +213,12 @@ Winner: {self.winning_agent or "tie"}"""
 
 
 class EloTournamentResult(BaseModel):
+    """The ratings of the agents.
+
+    Each game counts once in `total_games`, `games_played`, `wins`, `loses` and `ties`. `std_dev` shows how much
+    a rating changes with the order of the games. It does not show how certain the rating is.
+    """
+
     evaluator_name: str = "EloTournament"
     agents: list[str]
     scores: dict[str, float]

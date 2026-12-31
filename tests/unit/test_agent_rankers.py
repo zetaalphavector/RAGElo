@@ -58,8 +58,6 @@ class TestEloRanker:
         new_a, new_b = elo_ranker.update_rankings("agent_a", "agent_b", 1.0)
         assert new_a > elo_ranker.initial_score
         assert new_b < elo_ranker.initial_score
-        assert elo_ranker.games_played["agent_a"] == 1
-        assert elo_ranker.games_played["agent_b"] == 1
 
     def test_update_rankings_tie(self, elo_ranker):
         elo_ranker.add_new_agent("agent_a")
@@ -190,6 +188,23 @@ class TestEloRanker:
         for evaluator_name, best in (("first", "agent1"), ("second", "agent2")):
             result = EloRanker(EloAgentRankerConfig(evaluator_name=evaluator_name)).run(experiment)
             assert list(result.wins) == [best]
+
+    def test_each_game_counts_once_and_the_ratings_are_repeatable(self, experiment):
+        add_answers(experiment, "agent1", "agent2", "agent3")
+        evaluator = get_answer_evaluator("pairwise", Judge(best="agent1"))
+        evaluator.evaluate_experiment(experiment)
+        n_games = sum(len(query.pairwise_games) for query in experiment)
+        ranker = EloRanker(EloAgentRankerConfig())
+
+        first, second = ranker.run(experiment), ranker.run(experiment)
+
+        assert first == second == EloRanker(EloAgentRankerConfig()).run(experiment)
+        assert first.total_games == n_games
+        assert sum(first.scores.values()) == pytest.approx(3 * ranker.initial_score)
+        assert first.games_played["agent1"] == first.wins["agent1"] == 2 * len(experiment)
+        for query in experiment:
+            query.pairwise_games = dict(reversed(query.pairwise_games.items()))
+        assert EloRanker(EloAgentRankerConfig()).run(experiment).scores == first.scores
 
     @pytest.mark.parametrize("path", ["single", "batch"])
     def test_a_failed_replay_keeps_the_stored_verdict(self, elo_ranker, experiment, pairwise_answer_evaluation, path):

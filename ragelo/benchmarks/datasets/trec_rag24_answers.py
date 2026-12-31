@@ -269,13 +269,10 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
                     decided += 1
                     agreeing += winner == max((agent_a, agent_b), key=human.__getitem__)
 
-        # The ranker shuffles the games of each of its tournaments with the global generator.
-        random.seed(self.config.seed)
-        ranking = get_agent_ranker("elo").run(experiment)
+        ranking = get_agent_ranker("elo", seed=self.config.seed).run(experiment)
         return Tournament(
             elo=ranking.scores,
-            # The ranker adds up the wins of every tournament it replays the same games in.
-            wins={run: wins // ranking.total_tournaments for run, wins in ranking.wins.items()},
+            wins=ranking.wins,
             n_games=n_games,
             n_failed=len(self.items(experiment)) - n_games,
             decided=decided,
