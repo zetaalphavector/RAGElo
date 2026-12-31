@@ -1,5 +1,7 @@
 """CLI for automatically evaluating Retrieval Augmented Generation (RAG) models."""
 
+from importlib.metadata import version
+
 from ragelo.agent_rankers.base_agent_ranker import get_agent_ranker
 from ragelo.evaluators.answer_evaluators import AnswerEvaluatorFactory, get_answer_evaluator
 from ragelo.evaluators.describe import describe_evaluators
@@ -32,7 +34,7 @@ __all__ = [
     "get_rubric_generator",
 ]
 
-__version__ = "0.1.0"
+__version__ = version("ragelo")
 __app_name__ = "ragelo"
 __author__ = "Zeta Alpha"
 __email__ = "camara@zeta-alpha.com"

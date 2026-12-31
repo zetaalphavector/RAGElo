@@ -28,14 +28,7 @@ Environment variables and providers:
 - OpenAI requires `OPENAI_API_KEY`. Set it in your shell or load it via dotenv before invoking the CLI.
 - Ollama is supported for local models (`--llm-provider-name ollama`).
 - The [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) (`--llm-provider-name vercel`) requires `AI_GATEWAY_API_KEY` and takes `creator/model` ids, e.g. `ragelo run-all ... --model anthropic/claude-haiku-4-5`.
-- [Jev](https://docs.typesafe.ai/introduction) is not an LLM. Reach it with `llm_provider="typesafe"`, TypeSafe's own API and SDK (`pip install 'ragelo[typesafe]'`, `TYPESAFE_API_KEY`), or with `llm_provider="vercel-jev"`, the Vercel AI Gateway (`AI_GATEWAY_API_KEY`). It answers typed questions with probabilities and writes no reasoning. It only works with the `jev`, `jev_rdnam`, `jev_pairwise`, `jev_rubric_pointwise`, `jev_rubric_pairwise` and `jev_rubric_coverage` evaluators, which store the most likely label plus `probabilities` and `confidence` on the usual answer formats:
-  ```python
-  from ragelo import get_retrieval_evaluator
-
-  evaluator = get_retrieval_evaluator("jev", llm_provider="typesafe")
-  ```
-  Two retrieval evaluators store a fractional score instead. `jev_rdnam` keeps Jev's expected grade, like RDNAM's annotator average. `jev` asks one yes/no question, whether the document would be used in a report on the topic of the user question, and stores the probability of a yes scaled to the top relevance grade. Pass `boolean_question=False` to score over the relevance grades and keep the most likely one. Both Jev providers ask up to `batch_size` (default 10) documents, answers or games of one query in a single request, which needs `n_threads` of at least that size to take effect and costs about 40% fewer tokens; `batch_size=1` turns it off.
-- Stored judgments are reused while the prompts, the model and the rubric stay the same, unless `force=True`. The `reasoner` grades were reworded to grade what a document contributes to an answer, so judgments cached by an earlier version were made under the old wording.
+- [Jev](https://docs.typesafe.ai/introduction) requires `TYPESAFE_API_KEY` or `AI_GATEWAY_API_KEY`. See [Using Jev](#-using-jev).
 - The **Instructor provider** enables multi-provider support (Anthropic, Mistral, Cohere, and more) via the [`instructor`](https://github.com/jxnl/instructor) library. Install the extra and the relevant SDK:
   ```bash
   pip install 'ragelo[instructor]' anthropic   # for Anthropic/Claude
@@ -346,6 +339,8 @@ elo_ranker.run(experiment)
 
 The experiment is saved as a JSON in `ragelo_cache/experiment_name.json`. 
 
+Stored judgments are reused while the prompts, the model and the rubric stay the same, unless `force=True`. The `reasoner` grades were reworded to grade what a document contributes to an answer, so judgments cached by an earlier version were made under the old wording.
+
 If an LLM call fails, the other evaluations continue. `evaluate_experiment` shows a warning and returns the failed results. They are also in the table of `get_results()`, with the error in the `exception` column. Run the evaluator again to retry only those:
 
 ```python
@@ -359,7 +354,7 @@ The Elo ranker needs games that are already evaluated, and raises an error if th
 To get the evaluations as a table, with one row for each evaluation:
 
 ```python
-import pandas
+import pandas  # pip install pandas
 
 experiment.get_results("results.csv")  # Writes a CSV file
 df = pandas.DataFrame(experiment.get_results())  # Or use the rows directly
@@ -419,14 +414,15 @@ A run can also be extracted once and reused: `experiment.get_run_files(output_di
 Instead of running a full tournament, you can rank agents incrementally — run individual games or onboard a brand-new agent with minimal matches:
 
 ```python
-from ragelo import get_agent_ranker, get_answer_evaluator
+from ragelo import Experiment, get_agent_ranker, get_answer_evaluator
 
+experiment = Experiment("A_really_cool_RAGElo_experiment")  # Opens the experiment from the example above
 elo = get_agent_ranker("elo")
 answer_evaluator = get_answer_evaluator("pairwise", llm_provider="openai")
 
 # Run a single game between two agents on a query
 result = elo.run_single_game(
-    query=query,
+    query=experiment["q0"],
     agent_a="agent1",
     agent_b="agent2",
     answer_evaluator=answer_evaluator,
@@ -434,6 +430,7 @@ result = elo.run_single_game(
 print(elo.agents_scores)  # updated Elo ratings
 
 # Rank a new agent with minimal games (picks informative opponents automatically)
+experiment.add_agent_answer("Brasília.", agent="agent3", query_id="q0")
 tournament = elo.add_agent_without_games(
     experiment=experiment,
     new_agent="agent3",
@@ -509,6 +506,18 @@ lenient = get_retrieval_evaluator("reasoner", llm_provider="openai", name="lenie
 ```
 
 For a comprehensive example of how to use RAGElo, see the [docs/examples/notebooks/rag_eval.ipynb](https://github.com/zetaalphavector/RAGElo/blob/master/docs/examples/notebooks/rag_eval.ipynb) notebook.
+
+### 🎯 Using Jev
+
+[Jev](https://docs.typesafe.ai/introduction) is not an LLM. Reach it with `llm_provider="typesafe"`, TypeSafe's own API and SDK (`pip install 'ragelo[typesafe]'`, `TYPESAFE_API_KEY`), or with `llm_provider="vercel-jev"`, the Vercel AI Gateway (`AI_GATEWAY_API_KEY`). It answers typed questions with probabilities and writes no reasoning. It only works with the `jev`, `jev_rdnam`, `jev_pairwise`, `jev_rubric_pointwise`, `jev_rubric_pairwise` and `jev_rubric_coverage` evaluators, which store the most likely label plus `probabilities` and `confidence` on the usual answer formats:
+
+```python
+from ragelo import get_retrieval_evaluator
+
+evaluator = get_retrieval_evaluator("jev", llm_provider="typesafe")
+```
+
+Two retrieval evaluators store a fractional score instead. `jev_rdnam` keeps Jev's expected grade, like RDNAM's annotator average. `jev` asks one yes/no question, whether the document would be used in a report on the topic of the user question, and stores the probability of a yes scaled to the top relevance grade. Pass `boolean_question=False` to score over the relevance grades and keep the most likely one. Both Jev providers ask up to `batch_size` (default 10) documents, answers or games of one query in a single request, which needs `n_threads` of at least that size to take effect and costs about 40% fewer tokens; `batch_size=1` turns it off.
 
 ## 🚀 CLI Quickstart
 After installing RAGElo as a CLI app (and exporting the appropriate LLM provider credentials, e.g., `OPENAI_API_KEY`), you can run it with the following command:
