@@ -102,6 +102,17 @@ def make_run(run: dict[str, dict[str, float]]) -> list[ScoredDoc]:
     return [ir_measures.ScoredDoc(qid, did, score) for qid, docs in run.items() for did, score in docs.items()]
 
 
+def calc_aggregate(
+    measures: list[Measure],
+    qrels: dict[str, dict[str, float]] | list[Qrel],
+    run: dict[str, dict[str, float]] | list[ScoredDoc],
+) -> dict[str, float]:
+    """Returns the mean of each measure."""
+    if not _IR_MEASURES_AVAILABLE:
+        raise ImportError(_IMPORT_ERROR)
+    return {str(measure): value for measure, value in ir_measures.calc_aggregate(measures, qrels, run).items()}
+
+
 def calc_per_query(
     measures: list[Measure],
     qrels: dict[str, dict[str, float]] | list[Qrel],

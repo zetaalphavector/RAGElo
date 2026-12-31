@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from ragelo.measures import (
     UNADDRESSED_DOC_PREFIX,
+    calc_aggregate,
     calc_per_query,
     is_coverage_measure,
     make_qrel,
@@ -528,10 +529,6 @@ class Experiment:
         }
         """
 
-        try:
-            import ir_measures
-        except ImportError:
-            raise ImportError("ir_measures is not installed. Please install it with `pip install ir-measures`")
         measures = [parse_measure(metric) for metric in metrics]
         metrics = [str(m) for m in measures]
         flat_measures = [m for m in measures if not is_coverage_measure(m)]
@@ -544,23 +541,9 @@ class Experiment:
         for agent, run in runs.items():
             scores: dict[str, float] = {}
             if flat_measures:
-                # Transform the keys of the results back to strings
-                scores.update(
-                    {
-                        str(k): v
-                        for k, v in ir_measures.calc_aggregate(flat_measures, qrels, run).items()  # type: ignore
-                    }
-                )
+                scores.update(calc_aggregate(flat_measures, qrels, run))
             if coverage_measures:
-                coverage_run = make_run(run)
-                scores.update(
-                    {
-                        str(k): v
-                        for k, v in ir_measures.calc_aggregate(  # type: ignore
-                            coverage_measures, rubric_qrels, coverage_run
-                        ).items()
-                    }
-                )
+                scores.update(calc_aggregate(coverage_measures, rubric_qrels, make_run(run)))
             results[agent] = scores
 
         render_retrieval_summary(results, metrics, relevance_threshold, self.rich_print)
