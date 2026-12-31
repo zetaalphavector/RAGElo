@@ -86,6 +86,7 @@ async def test_evaluate_async_raises_like_evaluate(experiment):
     failed = [result for result in results if isinstance(result, ValueError)]
     assert len(failed) == len(query.retrieved_docs) < len(results)
     assert "401 invalid key" in str(failed[0])
+    assert isinstance(failed[0].__cause__, RuntimeError)
 
 
 @pytest.mark.asyncio

@@ -133,7 +133,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             if answer is None:
                 raise ValueError(f"{self.config.evaluator_name} evaluates one answer. Pass `answer`.")
             evaluable = AgentAnswer.assemble_answer(answer, query.qid, metadata=answer_metadata)
-        return await self._evaluate_or_raise(query, evaluable)
+        return await self._evaluate_one(query, evaluable)
 
     def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
         """Builds one prompt for an answer, and one for each order of a game."""

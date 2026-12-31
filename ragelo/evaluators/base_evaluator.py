@@ -157,10 +157,13 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
         async def evaluate_and_store(pair: tuple[Query, Evaluable]) -> None:
             async with semaphore:
-                result = await self._evaluate_pair(*pair)
+                prompts = self._build_prompts(*pair)
+                try:
+                    result = await self.__evaluate(*pair, prompts)
+                except Exception as error:  # noqa: BLE001
+                    result = self._build_result(*pair, exception=describe_exception(error))
+                    failures.append(result)
             pbar.update()
-            if result.failed:
-                failures.append(result)
             store(pair, result)
 
         with get_pbar(
@@ -193,32 +196,29 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         """Returns the evaluables, after adding missing ones."""
         raise NotImplementedError
 
-    async def _evaluate_or_raise(self, query: Query, evaluable: Evaluable) -> T_Result:
-        """Returns the result or raises its error."""
-        result = await self._evaluate_pair(query, evaluable)
-        if result.failed:
-            raise ValueError(
-                f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {result.exception}"
-            )
-        return result
-
-    async def _evaluate_pair(self, query: Query, evaluable: Evaluable) -> T_Result:
+    async def _evaluate_one(self, query: Query, evaluable: Evaluable) -> T_Result:
         """Returns the stored evaluation or a new one.
 
-        A new result contains any error in `exception`. This method does not store it.
+        This method does not store the new one.
+
+        Raises:
+            ValueError: If the evaluation fails.
         """
         stored = self._find_reusable_result(query, evaluable)
         if stored is not None:
             return stored
         prompts = self._build_prompts(query, evaluable)
-        fingerprint = self._compute_fingerprint(query, prompts)
         try:
-            result = await self._evaluate_prompts(query, evaluable, prompts)
-        except Exception as error:  # noqa: BLE001
-            result = self._build_result(query, evaluable, exception=describe_exception(error))
-            logger.info(
-                f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {result.exception}"
-            )
+            return await self.__evaluate(query, evaluable, prompts)
+        except Exception as error:
+            raise ValueError(
+                f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {describe_exception(error)}"
+            ) from error
+
+    async def __evaluate(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> T_Result:
+        """Returns a new evaluation with its fingerprint."""
+        fingerprint = self._compute_fingerprint(query, prompts)
+        result = await self._evaluate_prompts(query, evaluable, prompts)
         result.fingerprint = fingerprint
         return result
 

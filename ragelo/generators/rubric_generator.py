@@ -166,7 +166,7 @@ class RubricGenerator:
             raise RuntimeError(
                 f"{len(failures)} queries have no rubric, first: {qid}: {error!r}. "
                 "Generated rubrics are saved, so re-running only retries these."
-            )
+            ) from error
 
     def _build_message(self, query: Query, conversation_context: list[ChatMessage] | None) -> LLMInputPrompt:
         context: dict[str, Any] = {

@@ -310,7 +310,7 @@ class Experiment:
             raise RuntimeError(
                 f"{len(failures)} of {len(tasks)} retrieve calls failed, first: {name} on query {qid}: {error!r}. "
                 "Successful calls are saved, so re-running retries only the failed ones."
-            )
+            ) from error
 
     def __add_run(self, query: Query, agent: str, docs: list[RetrievedDocument]) -> None:
         for rank, doc in enumerate(docs):

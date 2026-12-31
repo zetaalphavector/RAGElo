@@ -590,8 +590,9 @@ class TestRubricCoverageEvaluator:
             llm_provider=llm_provider_mock,
         )
 
-        with pytest.raises(RuntimeError, match="1 queries have no rubric"):
+        with pytest.raises(RuntimeError, match="1 queries have no rubric") as caught:
             evaluator.evaluate_experiment(experiment)
+        assert caught.value.__cause__ is not None
 
         assert experiment["0"].rubric, "the query with a reference answer must keep its generated rubric"
         assert not experiment["1"].rubric

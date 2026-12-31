@@ -1098,8 +1098,9 @@ class TestExperiment:
             }
         )
 
-        with pytest.raises(RuntimeError, match="1 of 4 retrieve calls failed"):
+        with pytest.raises(RuntimeError, match="1 of 4 retrieve calls failed") as caught:
             empty_experiment.run_retrievers({"keyword": keyword, "knn": knn}, top_k=10)
+        assert caught.value.__cause__ is not None
 
         assert empty_experiment["q0"].retrieval_systems == {"keyword"}
         assert empty_experiment["q1"].retrieval_systems == {"keyword", "knn"}

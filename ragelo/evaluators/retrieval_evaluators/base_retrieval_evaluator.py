@@ -92,7 +92,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         """
         query = Query.build(query, query_metadata)
         document = Document.build(document, query.qid, metadata=doc_metadata)
-        return await self._evaluate_or_raise(query, document)
+        return await self._evaluate_one(query, document)
 
     def _build_prompts(self, query: Query, evaluable: Evaluable) -> list[LLMInputPrompt]:
         if not isinstance(evaluable, Document):
