@@ -10,7 +10,7 @@ from pydantic import BaseModel, PrivateAttr, field_validator
 
 from ragelo.types.answer_formats import Criterion
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
-from ragelo.types.results import EvaluatorResult
+from ragelo.types.results import EvaluatorResult, get_game_id
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,12 @@ class Query(BaseModel):
             except ValueError:
                 raise ValueError("qid must be a string or convertible to a string")
         return v
+
+    @field_validator("pairwise_games")
+    @classmethod
+    def update_game_ids(cls, games: dict[str, PairwiseGame]) -> dict[str, PairwiseGame]:
+        """Replaces the ids from older versions."""
+        return {game.game_id: game for game in games.values()}
 
     def add_metadata(self, metadata: dict[str, Any] | None):
         """Adds metadata to the query.
@@ -241,9 +247,7 @@ class Query(BaseModel):
         self._replaced_ids.add((field, value))
 
     def get_pairwise_game(self, agent_a: str, agent_b: str) -> PairwiseGame | None:
-        sorted_agents = sorted([agent_a, agent_b])
-        game_key = f"{sorted_agents[0]}-{sorted_agents[1]}"
-        return self.pairwise_games.get(game_key, None)
+        return self.pairwise_games.get(get_game_id(agent_a, agent_b))
 
     def add_pairwise_game(self, agent_a: str, agent_b: str) -> PairwiseGame:
         game = PairwiseGame(

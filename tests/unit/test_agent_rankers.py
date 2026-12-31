@@ -140,18 +140,6 @@ class TestEloRanker:
         # All ties → tie_penalty = 0 → score = 0
         assert scores["q1"] == 0.0
 
-    def test_wilson_ci(self, elo_ranker):
-        low, high = elo_ranker._wilson_ci(10, 20, 1.96)
-        assert 0.0 < low < 0.5
-        assert 0.5 < high < 1.0
-        # CI should contain the true proportion 0.5
-        assert low < 0.5 < high
-
-    def test_wilson_ci_zero_games(self, elo_ranker):
-        low, high = elo_ranker._wilson_ci(0, 0, 1.96)
-        assert low == 0.0
-        assert high == 1.0
-
     def test_add_agent_without_games_no_opponents(self, elo_ranker, empty_experiment):
         judge = Judge()
         empty_experiment.add_query("What is the capital of Brazil?", "q0")
@@ -178,6 +166,34 @@ class TestEloRanker:
         games = [game for query in experiment for game in query.pairwise_games.values() if game.evaluations]
         assert len(games) == result.total_games
         assert all(game.evaluations["pairwise"].winning_agent == new_agent for game in games)
+
+    def test_a_new_agent_only_plays_on_queries_that_it_answered(self, elo_ranker):
+        experiment = Experiment("few answers", save_on_disk=False)
+        for i in range(20):
+            experiment.add_query(f"question {i}", query_id=f"q{i}")
+            for agent in ("agent1", "agent2") if i >= 18 else ("agent1", "agent2", "agent3", "agent4"):
+                experiment.add_agent_answer(f"Text of {agent}.", agent, f"q{i}")
+        for i in (18, 19):
+            experiment.add_agent_answer("Text of new.", "new", f"q{i}")
+
+        result = elo_ranker.add_agent_without_games(experiment, "new", get_answer_evaluator("pairwise", Judge("new")))
+
+        assert result.games_played["new"] == 4
+
+    def test_a_new_agent_is_asked_for_its_missing_answers(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2")
+
+        async def ask(qid, text):
+            if qid == "1":
+                raise TimeoutError
+            return "Text of new.", ["a document"]
+
+        evaluator = get_answer_evaluator("pairwise", Judge("new"))
+        result = elo_ranker.add_agent_without_games(experiment, "new", evaluator, agent_callable=ask)
+
+        assert result.games_played["new"] == 2
+        assert "new" not in experiment["1"].answers
+        assert experiment["0"].retrieved_docs["a document"].retrieved_by == {"new": 1.0}
 
     def test_the_games_of_one_evaluator_are_ranked(self, experiment):
         add_answers(experiment, "agent1", "agent2")

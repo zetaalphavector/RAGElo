@@ -131,6 +131,14 @@ class AnswerEvaluatorResult(EvaluatorResult):
     )
 
 
+def get_game_id(agent_a: str, agent_b: str) -> str:
+    """Returns the same id for both orders of the agents.
+
+    A hyphen in a name is doubled. The agents "a-b" and "c" therefore have another id than "a" and "b-c".
+    """
+    return "-".join(sorted(agent.replace("-", "--") for agent in (agent_a, agent_b)))
+
+
 class PairwiseGameEvaluatorResult(EvaluatorResult):
     """The evaluation of a game.
 
@@ -190,8 +198,7 @@ Winner: {self.winning_agent or "tie"}"""
     @computed_field
     @property
     def game_id(self) -> str:
-        sorted_agents = sorted([self.agent_a, self.agent_b])
-        return f"{sorted_agents[0]}-{sorted_agents[1]}"
+        return get_game_id(self.agent_a, self.agent_b)
 
 
 class EloTournamentResult(BaseModel):

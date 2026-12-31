@@ -12,6 +12,7 @@ from ragelo.types.results import (
     PairwiseGameEvaluatorResult,
     RetrievalEvaluatorResult,
     T_Result,
+    get_game_id,
 )
 
 logger = logging.getLogger(__name__)
@@ -295,5 +296,4 @@ class PairwiseGame(Evaluable[PairwiseGameEvaluatorResult]):
     @computed_field
     @property
     def game_id(self) -> str:
-        sorted_agents = sorted([self.agent_a_answer.agent, self.agent_b_answer.agent])
-        return f"{sorted_agents[0]}-{sorted_agents[1]}"
+        return get_game_id(self.agent_a_answer.agent, self.agent_b_answer.agent)

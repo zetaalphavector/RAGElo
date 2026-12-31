@@ -149,3 +149,23 @@ def test_a_single_game_keeps_the_other_evaluations(tmp_path, llm_provider_mock, 
     [game] = Experiment("saved", tmp_path / "one.json")["q"].pairwise_games.values()
     assert list(game.evaluations) == ["first", "second"]
     assert llm_provider_mock.async_call_mocker.call_count == 4
+
+
+def test_agent_names_with_hyphens_have_their_own_games(tmp_path, llm_provider_mock):
+    experiment = Experiment("saved", tmp_path / "one.json")
+    experiment.add_query("What is the capital of Brazil?", query_id="q")
+    for agent in ("a", "b-c", "a-b", "c"):
+        experiment.add_agent_answer(f"answer of {agent}", agent, "q")
+    evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+    evaluator.evaluate_experiment(experiment)
+    assert len([game for game in experiment["q"].pairwise_games.values() if game.evaluations]) == 6
+
+    for path in (tmp_path / "one.json", tmp_path / "one_results.jsonl"):
+        path.write_text(path.read_text().replace("--", "-"))
+    reopened = Experiment("saved", tmp_path / "one.json")
+    assert len([game for game in reopened["q"].pairwise_games.values() if game.evaluations]) == 6
+
+    reopened.add_agent_answer("a new answer", "b-c", "q", force=True)
+    reopened.save()
+    games = Experiment("saved", tmp_path / "one.json")["q"].pairwise_games.values()
+    assert len([game for game in games if game.evaluations]) == 3

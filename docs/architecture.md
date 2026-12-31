@@ -100,6 +100,9 @@ evaluation. Both do nothing in `BaseEvaluator`. The rubric evaluators override t
 All the answers to a query are therefore evaluated with the same rubric, and the rubric is already saved. `evaluate()`
 does not have this step. It raises an error if there is no rubric, and the message lists the ways to add one.
 
+If no rubric can be generated for some queries, `evaluate_experiment` shows a warning and skips them. If all the queries
+are without a rubric, it raises an error.
+
 Some criteria need their own LLM calls: evidence recall and citation quality. They are added in `_augment_judgment`,
 which runs only after a successful evaluation.
 

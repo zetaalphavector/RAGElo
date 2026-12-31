@@ -5,6 +5,7 @@ import logging
 import math
 import random
 from collections.abc import Awaitable, Callable
+from itertools import zip_longest
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -16,7 +17,7 @@ from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
 from ragelo.types.query import Query
 from ragelo.types.results import PairwiseGameEvaluatorResult
 from ragelo.types.types import AgentRankerTypes
-from ragelo.utils import call_async_fn, get_pbar
+from ragelo.utils import call_async_fn, describe_exception, get_pbar
 
 if TYPE_CHECKING:
     from ragelo.evaluators.answer_evaluators import BaseAnswerEvaluator
@@ -208,15 +209,6 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             scores[qid] = entropy * tie_penalty
         return scores
 
-    def _wilson_ci(self, k: float, n: int, z: float) -> tuple[float, float]:
-        if n == 0:
-            return (0.0, 1.0)
-        phat = k / n
-        denom = 1.0 + (z * z) / (2.0 * n)
-        center = (phat + (z * z) / (2.0 * n)) / denom
-        radius = (z * math.sqrt((phat * (1 - phat) + (z * z) / (4.0 * n)) / n)) / denom
-        return (max(0.0, center - radius), min(1.0, center + radius))
-
     def add_agent_without_games(
         self,
         experiment: Experiment,
@@ -227,7 +219,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
     ) -> EloTournamentResult:
         """Estimates the rating of a new agent.
 
-        The agent plays up to 10 games, against up to 3 opponents. The games stop early if the result is clear.
+        The agent plays up to 10 games, against up to 3 opponents.
 
         Args:
             experiment: The experiment with the answers of the other agents.
@@ -262,18 +254,17 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if not answer_evaluator.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
 
-        existing_agents = {agent for query in experiment for agent in query.answers}
-        if new_agent not in existing_agents and agent_callable is None:
+        queries = [query for query in experiment if agent_callable or new_agent in query.answers]
+        if not queries:
             raise ValueError(f"The experiment has no answers from agent {new_agent}. Add them, or use agent_callable.")
-        existing_agents.discard(new_agent)
         if new_agent not in self.agents_scores:
             self.add_new_agent(new_agent)
-
-        if len(existing_agents) == 0:
-            logger.info("No existing agents found. Returning initial score for the new agent.")
+        opponents = {agent for query in queries for agent in query.answers} - {new_agent}
+        if not opponents:
+            logger.warning(f"Agent {new_agent} plays no games, because no other agent answered the same queries.")
             return EloTournamentResult(
                 agents=[new_agent],
-                scores={new_agent: float(self.agents_scores.get(new_agent, self.initial_score))},
+                scores={new_agent: float(self.agents_scores[new_agent])},
                 games_played={new_agent: 0},
                 wins={new_agent: 0},
                 loses={new_agent: 0},
@@ -284,155 +275,66 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             )
 
         self.evaluations = self._flatten_evaluations(experiment, answer_evaluator.name)
-        question_entropy = self._question_entropy_scores() if len(self.evaluations) > 0 else {}
-
-        queries_by_id: dict[str, Query] = {q.qid: q for q in experiment}
-        opponent_answered_qids: dict[str, list[str]] = {}
-        for opp in existing_agents:
-            qids = [qid for qid, q in queries_by_id.items() if opp in q.answers]
-            qids.sort(
-                key=lambda qid: (
-                    question_entropy.get(qid, 0.0),
-                    len(queries_by_id[qid].answers),
-                ),
-                reverse=True,
-            )
-            opponent_answered_qids[opp] = qids
-
-        max_games_budget = 10
-        min_games_before_ci_check = 3
-        target_ci_width = 0.30
-
-        if len(existing_agents) == 1:
-            selected_opponents = list(existing_agents)
-        else:
-            info_values = [
-                (opp, self._opponent_info_value(self.agents_scores.get(new_agent, self.initial_score), opp))
-                for opp in existing_agents
-            ]
-            info_values.sort(key=lambda x: x[1], reverse=True)
-            selected_opponents = [opp for opp, _ in info_values[: min(3, len(info_values))]]
-
-        # Phase 1: Collect candidate game pairs in round-robin order
-        candidate_games: list[tuple[str, str]] = []
-        _per_opp_idx: dict[str, int] = {opp: 0 for opp in selected_opponents}
-        _remaining = list(selected_opponents)
-        played_pairs: set[tuple[str, str]] = set()
-
-        while len(candidate_games) < max_games_budget and _remaining:
-            progressed = False
-            for opp in list(_remaining):
-                qids = opponent_answered_qids.get(opp, [])
-                found = False
-                while _per_opp_idx[opp] < len(qids):
-                    qid = qids[_per_opp_idx[opp]]
-                    _per_opp_idx[opp] += 1
-                    if (qid, opp) not in played_pairs:
-                        candidate_games.append((qid, opp))
-                        played_pairs.add((qid, opp))
-                        progressed = True
-                        found = True
-                        break
-                if not found:
-                    _remaining.remove(opp)
-                if len(candidate_games) >= max_games_budget:
-                    break
-            if not progressed:
-                break
-
-        # Phase 2: Pre-fetch agent answers in parallel
+        games = self.__choose_games(queries, sorted(opponents), self.agents_scores[new_agent])
         if agent_callable:
-            qids_needing_answers = list(
-                {qid for qid, _ in candidate_games if new_agent not in queries_by_id[qid].answers}
-            )
-
-            async def _fetch_answer(fetch_qid: str) -> tuple[str, str | None, list[Any] | None]:
-                try:
-                    answer_text, docs = await agent_callable(fetch_qid, queries_by_id[fetch_qid].query)
-                    return fetch_qid, str(answer_text), docs
-                except Exception as e:  # noqa: BLE001 - collected and re-raised as one RuntimeError
-                    logger.warning(f"Failed to get answer for new agent on qid={fetch_qid}: {e}")
-                    return fetch_qid, None, None
-
-            fetch_results = await asyncio.gather(*[_fetch_answer(qid) for qid in qids_needing_answers])
-
-            for qid, answer_text, docs in fetch_results:
-                if answer_text is None:
-                    continue
-                query = queries_by_id[qid]
-                if docs:
-                    for d in docs:
-                        try:
-                            if isinstance(d, Document):
-                                experiment.add_retrieved_doc(d, exist_ok=True, agent=new_agent)
-                            else:
-                                experiment.add_retrieved_doc(
-                                    str(d), query_id=query.qid, doc_id=str(d), agent=new_agent, exist_ok=True
-                                )
-                        except Exception as e:  # noqa: BLE001
-                            logger.debug(f"Skipping doc add for qid={qid}: {e}")
-                try:
-                    experiment.add_agent_answer(
-                        AgentAnswer(qid=qid, agent=new_agent, text=answer_text),
-                        exist_ok=True,
-                    )
-                except Exception as e:  # noqa BLE001
-                    logger.warning(f"Failed to add new agent answer for qid={qid}: {e}")
-
-        # Phase 3: Run retrieval evaluations for candidate queries
+            await self.__add_missing_answers(experiment, [query for query, _ in games], new_agent, agent_callable)
+            games = [(query, opponent) for query, opponent in games if new_agent in query.answers]
         if retrieval_evaluator:
-            retrieval_qids = {qid for qid, _ in candidate_games if new_agent in queries_by_id[qid].answers}
-            for qid in retrieval_qids:
-                await retrieval_evaluator.evaluate_all_evaluables_async(queries_by_id[qid], n_threads=10)
-            if experiment:
-                experiment.save()
+            for query in {query.qid: query for query, _ in games}.values():
+                await retrieval_evaluator.evaluate_all_evaluables_async(query, n_threads=10)
+            experiment.save()
 
-        # Phase 4: Evaluate in batches — LLM calls parallel, ELO updates sequential
-        valid_games = [(qid, opp) for qid, opp in candidate_games if new_agent in queries_by_id[qid].answers]
-        batch_size = max(1, len(selected_opponents))
-        observed_success_sum = 0.0
-        observed_games = 0
+        with get_pbar(len(games), self.config.rich_print, desc="Playing games") as pbar:
 
-        def should_stop() -> bool:
-            if observed_games < min_games_before_ci_check:
-                return False
-            low, high = self._wilson_ci(observed_success_sum, observed_games, 1.96)
-            return (high - low) <= target_ci_width
+            async def play(query: Query, opponent: str) -> PairwiseGameEvaluatorResult | None:
+                try:
+                    return await answer_evaluator._evaluate_one(query, self.__get_game(query, new_agent, opponent))
+                except ValueError as error:
+                    logger.warning(str(error))
+                    return None
+                finally:
+                    pbar.update()
 
-        pbar = get_pbar(len(valid_games), self.config.rich_print, desc="Playing games")
-
-        for batch_start in range(0, len(valid_games), batch_size):
-            batch = valid_games[batch_start : batch_start + batch_size]
-
-            evaluations = await asyncio.gather(
-                *(
-                    answer_evaluator._evaluate_one(
-                        queries_by_id[qid], self.__get_game(queries_by_id[qid], new_agent, opp)
-                    )
-                    for qid, opp in batch
-                ),
-                return_exceptions=True,
-            )
-
-            for (qid, _), evaluation in zip(batch, evaluations):
-                pbar.update()
-                if isinstance(evaluation, BaseException):
-                    logger.warning(str(evaluation))
-                    continue
-                self.__add_result(queries_by_id[qid], evaluation, experiment)
-                if evaluation.winning_agent == new_agent:
-                    observed_success_sum += 1.0
-                elif evaluation.winning_agent is None:
-                    observed_success_sum += 0.5
-                observed_games += 1
-
-            if should_stop():
-                break
-
-        pbar.close()
+            evaluations = await asyncio.gather(*(play(query, opponent) for query, opponent in games))
+        for (query, _), evaluation in zip(games, evaluations):
+            if evaluation is not None:
+                self.__add_result(query, evaluation, experiment)
         result = self._build_tournament_result()
         experiment.add_evaluation(None, result, should_print=self.config.show_results)
         return result
+
+    def __choose_games(self, queries: list[Query], opponents: list[str], rating: float) -> list[tuple[Query, str]]:
+        """Returns up to 10 games against the 3 most informative opponents."""
+        opponents.sort(key=lambda opponent: self._opponent_info_value(rating, opponent), reverse=True)
+        entropy = self._question_entropy_scores()
+        queries.sort(key=lambda query: (entropy.get(query.qid, 0.0), len(query.answers)), reverse=True)
+        games = [[(query, opponent) for query in queries if opponent in query.answers] for opponent in opponents[:3]]
+        return [game for games_of_a_round in zip_longest(*games) for game in games_of_a_round if game][:10]
+
+    async def __add_missing_answers(
+        self,
+        experiment: Experiment,
+        queries: list[Query],
+        agent: str,
+        agent_callable: Callable[[str, str], Awaitable[tuple[str, list[Any]]]],
+    ) -> None:
+        """Asks the agent. A query stays without an answer if the agent fails."""
+
+        async def add_answer(query: Query) -> None:
+            try:
+                text, documents = await agent_callable(query.qid, query.query)
+            except Exception as error:  # noqa: BLE001
+                logger.warning(f"Agent {agent} has no answer for query {query.qid}: {describe_exception(error)}")
+                return
+            for document in documents or []:
+                if isinstance(document, Document):
+                    experiment.add_retrieved_doc(document, query_id=query.qid, exist_ok=True, agent=agent)
+                else:
+                    experiment.add_retrieved_doc(str(document), query.qid, str(document), agent=agent, exist_ok=True)
+            experiment.add_agent_answer(AgentAnswer(qid=query.qid, agent=agent, text=str(text)))
+
+        missing = {query.qid: query for query in queries if agent not in query.answers}
+        await asyncio.gather(*(add_answer(query) for query in missing.values()))
 
     def _build_tournament_result(self) -> EloTournamentResult:
         return EloTournamentResult(

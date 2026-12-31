@@ -505,7 +505,7 @@ tournament = elo.add_agent_without_games(
 print(tournament.scores)
 ```
 
-`add_agent_without_games` plays up to 10 games, against up to 3 opponents. It prefers opponents with a similar rating and few games, and queries with high entropy. These games are more informative for the ranking. The games may also stop early if the confidence interval is small, saving some LLM calls.
+`add_agent_without_games` plays up to 10 games, against up to 3 opponents. It prefers opponents with a similar rating and few games, and queries with high entropy. These games are more informative for the ranking.
 
 ### 🛠️ Using a custom prompt and injecting metadata
 You can write your own prompts and use metadata in them:

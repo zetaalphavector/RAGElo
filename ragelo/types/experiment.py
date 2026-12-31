@@ -27,7 +27,13 @@ from ragelo.presenters import render_evaluation, render_retrieval_comparison, re
 from ragelo.retrievers import RetrievedDocument, Retriever, RunFile
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable
 from ragelo.types.query import LabelKind, Query, find_labeler, find_labelers, get_labels
-from ragelo.types.results import EloTournamentResult, EvaluatorResult, MetricComparison, RetrievalComparisonResult
+from ragelo.types.results import (
+    EloTournamentResult,
+    EvaluatorResult,
+    MetricComparison,
+    RetrievalComparisonResult,
+    get_game_id,
+)
 from ragelo.utils import call_async_fn, get_pbar, read_csv, warn_once
 
 if TYPE_CHECKING:
@@ -844,6 +850,8 @@ class Experiment:
                 return False
             if result.get("evaluator_name") == "EloTournament":
                 return are_tournaments_outdated
+            if "agent_a" in result:
+                result["game_id"] = get_game_id(result["agent_a"], result["agent_b"])
             return any(result.get(field) == value for field, value in replaced.get(result.get("qid"), ()))
 
         if self.save_on_disk and self.evaluations_cache_path:
