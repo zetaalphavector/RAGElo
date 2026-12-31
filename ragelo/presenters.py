@@ -57,7 +57,7 @@ def render_retrieval_summary(
             "agents that retrieved them in `retrieved_by`, so this is what an empty run looks like."
         )
         return
-    agent_width = max(len(agent) for agent in results) + 3
+    agent_width = max(len(name) for name in ("Agent Name", *results)) + 3
     metric_width = max(len(metric) for metric in metrics)
     _print(rich_print, "--- Retrieval Scores ---", style="bold cyan")
     if relevance_threshold > 0:
