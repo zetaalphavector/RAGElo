@@ -15,6 +15,18 @@ from ragelo.types.results import (
     RetrievalEvaluatorResult,
 )
 
+TOURNAMENT = EloTournamentResult(
+    agents=["alpha", "zeta"],
+    scores={"alpha": 990.0, "zeta": 1010.0},
+    games_played={"alpha": 1, "zeta": 1},
+    wins={"zeta": 1},
+    loses={"alpha": 1},
+    ties={},
+    std_dev={"alpha": 0.0, "zeta": 0.0},
+    total_games=1,
+    total_tournaments=1,
+)
+
 
 def _build_experiment(**kwargs) -> Experiment:
     experiment = Experiment("table", rich_print=False, **kwargs)
@@ -107,21 +119,27 @@ def test_an_experiment_without_evaluations_has_no_rows(tmp_path):
 def test_a_reopened_experiment_has_the_same_table_and_tournaments(tmp_path):
     path = str(tmp_path / "table.json")
     experiment = _build_experiment(save_path=path)
-    tournament = EloTournamentResult(
-        agents=["alpha", "zeta"],
-        scores={"alpha": 990.0, "zeta": 1010.0},
-        games_played={"alpha": 1, "zeta": 1},
-        wins={"zeta": 1},
-        loses={"alpha": 1},
-        ties={},
-        std_dev={"alpha": 0.0, "zeta": 0.0},
-        total_games=1,
-        total_tournaments=1,
-    )
-    experiment.add_evaluation(None, tournament)
+    experiment.add_evaluation(None, TOURNAMENT)
     experiment.save()
 
     reopened = Experiment.load("table", path)
 
     assert reopened.get_results() == experiment.get_results()
-    assert reopened.elo_tournaments == [tournament]
+    assert reopened.elo_tournaments == [TOURNAMENT]
+
+
+def test_an_experiment_in_memory_is_saved_to_a_path(tmp_path, caplog):
+    experiment = _build_experiment(save_on_disk=False)
+    experiment.add_evaluation(None, TOURNAMENT)
+    experiment.save()
+    assert list(tmp_path.iterdir()) == []
+
+    for _ in range(2):
+        experiment.save(tmp_path / "copy.json")
+    reopened = Experiment("table", save_path=tmp_path / "copy.json")
+    assert reopened.get_results() == experiment.get_results()
+    assert reopened.elo_tournaments == [TOURNAMENT]
+
+    assert "Overwriting" not in caplog.text
+    Experiment("table", save_on_disk=False).save(tmp_path / "other.json")
+    assert "Overwriting" in caplog.text

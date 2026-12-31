@@ -168,6 +168,29 @@ class TestExperiment:
         assert "agent1" in empty_experiment[qid].retrieved_docs["doc1"].retrieved_by
         assert "agent2" in empty_experiment[qid].retrieved_docs["doc1"].retrieved_by
 
+    def test_force_replaces_a_retrieved_document(self, empty_experiment):
+        qid = empty_experiment.add_query("Test query", query_id="test1")
+        old = {"query_id": qid, "doc_id": "doc1", "agent": "agent1", "score": 1.0}
+        empty_experiment.add_retrieved_doc("Old text", **old)
+        evaluation = RetrievalEvaluatorResult(
+            qid=qid, did="doc1", evaluator_name="reasoner", answer=RetrievalEvaluationAnswer(reasoning="", score=1)
+        )
+        empty_experiment.add_evaluation(
+            (empty_experiment[qid], empty_experiment[qid].retrieved_docs["doc1"]), evaluation
+        )
+
+        new = {**old, "agent": "agent2", "score": 0.5}
+        empty_experiment.add_retrieved_doc("New text", **new)
+        assert empty_experiment[qid].retrieved_docs["doc1"].text == "Old text"
+        empty_experiment.add_retrieved_doc("Old text", **new, force=True)
+        assert empty_experiment[qid].retrieved_docs["doc1"].evaluations == {"reasoner": evaluation}
+
+        empty_experiment.add_retrieved_doc("New text", **new, force=True)
+        document = empty_experiment[qid].retrieved_docs["doc1"]
+        assert document.text == "New text"
+        assert document.evaluations == {}
+        assert document.retrieved_by == {"agent1": 1.0, "agent2": 0.5}
+
     def test_add_retrieved_docs_saves_once(self, empty_experiment, mocker):
         qid = empty_experiment.add_query("Test query", query_id="test1")
         docs = [Document(qid=qid, did=f"doc{idx}", text=f"Test document {idx}") for idx in range(5)]

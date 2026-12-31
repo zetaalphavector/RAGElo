@@ -7,7 +7,7 @@ import logging
 import os
 import warnings
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -208,15 +208,16 @@ class Experiment:
 
     def add_retrieved_docs(
         self,
-        docs: Sequence[Document | str],
+        docs: Sequence[Document],
         force: bool = False,
         exist_ok: bool = False,
     ):
-        """Adds a list of retrieved documents to a query.
+        """Adds retrieved documents to their queries.
+
         Args:
-            docs (list[Document | str]): The documents to be added.
-            force (bool): Whether to overwrite the documents if they already exist.
-            exist_ok (bool): Whether to skip the log message about a document that is already there.
+            docs: The documents. The `qid` of each one names its query.
+            force: Whether to replace the text and the metadata of documents that are already there.
+            exist_ok: Whether to skip the log message about a document that is already there.
         """
         for doc in docs:
             self.add_retrieved_doc(doc, force=force, exist_ok=exist_ok, should_save=False)
@@ -241,7 +242,8 @@ class Experiment:
             doc_id (Optional[str]): The identifier for the document. Required if the document is a string.
             score (Optional[float]): The score of the document. Defaults to None.
             agent (Optional[str]): The agent that retrieved the document. Defaults to None.
-            force (bool): Whether to overwrite the document if it already exists. Defaults to False.
+            force (bool): Whether to replace the text and the metadata of the stored document. The new document
+                starts without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
             exist_ok (bool): Whether to skip the log message about a document that is already there.
             should_save (bool): Whether to persist the experiment state after adding the document.
                 Defaults to True.
@@ -714,6 +716,16 @@ class Experiment:
 
         return runs_by_agent
 
+    def __evaluations(self) -> Iterator[tuple[Query, EvaluatorResult]]:
+        for query in self:
+            for evaluable in (
+                *query.retrieved_docs.values(),
+                *query.answers.values(),
+                *query.pairwise_games.values(),
+            ):
+                for result in evaluable.evaluations.values():
+                    yield query, result
+
     def get_results(self, output_path: str | Path | None = None) -> list[dict[str, Any]]:
         """Returns the evaluations as a table.
 
@@ -723,16 +735,7 @@ class Experiment:
         Args:
             output_path: The CSV file to write the table to.
         """
-        rows = [
-            {"qid": query.qid, "query": query.query, **result.flatten()}
-            for query in self
-            for evaluable in (
-                *query.retrieved_docs.values(),
-                *query.answers.values(),
-                *query.pairwise_games.values(),
-            )
-            for result in evaluable.evaluations.values()
-        ]
+        rows = [{"qid": query.qid, "query": query.query, **result.flatten()} for query, result in self.__evaluations()]
         columns = dict.fromkeys(name for row in rows for name in row)
         if output_path:
             with open(output_path, "w", encoding="utf-8", newline="") as f:
@@ -780,21 +783,34 @@ class Experiment:
     def save(self, output_path: str | Path | None = None) -> None:
         """Saves the experiment to a JSON file.
 
-        The evaluations are not in this file. They are saved to `evaluations_cache_path`. Nothing is saved if
-        `save_on_disk` is False.
+        The evaluations are not in this file. They are saved to `evaluations_cache_path`.
+
+        If `save_on_disk` is False, nothing is saved without an `output_path`. With it, the evaluations are written
+        to `<experiment_name>_results.jsonl` in the same folder. Both files are overwritten. A warning is logged if
+        the old results file has evaluations that are not in this experiment.
 
         Args:
             output_path: The file to write. Defaults to `save_path`.
         """
         for query in self:
             self.__save_unsaved_results(query)
-        if not self.save_on_disk:
+        if not self.save_on_disk and output_path is None:
             return
         output_path = output_path or self.save_path
         if output_path is None:
             raise ValueError("Cannot save experiment without a save path")
-        if isinstance(output_path, str):
-            output_path = Path(output_path)
+        output_path = Path(output_path)
+        if not self.save_on_disk:
+            results = [*(result for _, result in self.__evaluations()), *self.elo_tournaments]
+            lines = [f"{result.model_dump_json()}\n" for result in results]
+            results_path = output_path.with_name(f"{self.experiment_name}_results.jsonl")
+            if results_path.exists():
+                with results_path.open() as f:
+                    lost = set(f) - set(lines)
+                if lost:
+                    logger.warning(f"Overwriting {results_path}. {len(lost)} results in it are not in this experiment")
+            with results_path.open("w") as f:
+                f.writelines(lines)
         output_dict: dict[str, Any] = {}
 
         # Do not save evaluations. They will be saved on _results.jsonl and loaded from there.
