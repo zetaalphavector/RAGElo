@@ -2,12 +2,14 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from ragelo import get_answer_evaluator, get_retrieval_evaluator
 from ragelo.generators import RubricGenerator, get_rubric_generator
 from ragelo.types.answer_formats import Criterion, RubricSchema
 from ragelo.types.configurations import RubricGeneratorConfig
 from ragelo.types.evaluables import ChatMessage
 from ragelo.types.formats import LLMResponseType
 from ragelo.types.query import Query
+from ragelo.utils import call_async_fn
 
 
 def _criteria() -> list[Criterion]:
@@ -127,6 +129,38 @@ class TestRubricGenerator:
         generator = get_rubric_generator(llm_provider_mock, expert_in="geography", n_criteria=9)
         assert generator.config.expert_in == "geography"
         assert generator.config.n_criteria == 9
+
+
+RUBRIC = [Criterion(criterion_name="is_correct", short_question="Is it correct?")]
+
+
+@pytest.mark.parametrize(
+    "name, get_evaluator", [("rubric_pointwise", get_answer_evaluator), ("rubric_coverage", get_retrieval_evaluator)]
+)
+class TestSuppliedRubrics:
+    def test_a_wrong_query_id_raises_an_error_before_any_call(
+        self, experiment, llm_provider_mock, name, get_evaluator
+    ):
+        evaluator = get_evaluator(name, llm_provider_mock, rubrics={"0": RUBRIC, "wrong_id": RUBRIC})
+        with pytest.raises(ValueError, match="wrong_id"):
+            evaluator.evaluate_experiment(experiment)
+        llm_provider_mock.async_call_mocker.assert_not_called()
+
+    def test_the_option_replaces_the_rubric_of_the_query(self, experiment, llm_provider_mock, name, get_evaluator):
+        for query in experiment:
+            query.rubric = [Criterion(criterion_name="old", short_question="Is it old?")]
+        evaluator = get_evaluator(name, llm_provider_mock, rubrics={"0": RUBRIC})
+        call_async_fn(evaluator._prepare_experiment, experiment)
+        assert experiment["0"].rubric == RUBRIC
+        assert experiment["1"].rubric[0].criterion_name == "old"
+
+    def test_rubrics_for_more_queries_than_the_experiment_has_are_accepted(
+        self, experiment, llm_provider_mock, name, get_evaluator
+    ):
+        rubrics = {qid: RUBRIC for qid in [*experiment.keys(), "other_experiment"]}
+        evaluator = get_evaluator(name, llm_provider_mock, rubrics=rubrics)
+        call_async_fn(evaluator._prepare_experiment, experiment)
+        assert all(query.rubric == RUBRIC for query in experiment)
 
 
 class TestRubricFingerprint:

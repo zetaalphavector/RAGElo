@@ -41,15 +41,21 @@ class RubricEvaluatorMixin:
         raise NotImplementedError
 
     def _rubric_for(self, query: Query) -> list[Criterion]:
-        """The rubric this query is graded against, seeded from `config.rubrics` when it has none."""
-        if not query.rubric and self.config.rubrics and query.qid in self.config.rubrics:
+        """Returns the rubric of the query, after replacing it with the one in `config.rubrics`."""
+        if self.config.rubrics and query.qid in self.config.rubrics:
             query.rubric = self.config.rubrics[query.qid]
         return query.rubric
 
     async def _prepare_experiment(self, experiment: Experiment) -> None:
+        unknown = [qid for qid in self.config.rubrics or {} if qid not in experiment]
+        missing = [query.qid for query in experiment if not self._rubric_for(query)]
+        if unknown and missing:
+            raise ValueError(
+                f"`rubrics` has no rubric for the query {missing[0]}, but it has one for {unknown[0]}, which is not in "
+                "the experiment. Use the query ids of the experiment as the keys."
+            )
         contexts = {}
         for query in experiment:
-            self._rubric_for(query)
             context = self._rubric_conversation_context(query)
             if context:
                 contexts[query.qid] = context

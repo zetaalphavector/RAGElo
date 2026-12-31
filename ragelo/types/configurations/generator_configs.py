@@ -53,7 +53,8 @@ class RubricConfigMixin(GuidelinesConfigMixin):
         default=None,
         description=(
             "Your own criteria for each query, as a dictionary from `qid` to a list of Criterion "
-            "objects. RAGElo generates criteria only for the queries without any."
+            "objects. They replace the criteria that a query already has. RAGElo generates criteria only for "
+            "the queries without any."
         ),
     )
     rubric_source: RubricSource = Field(
