@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import Any
 
 from ragelo import Experiment, get_answer_evaluator

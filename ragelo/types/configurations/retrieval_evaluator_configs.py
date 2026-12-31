@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
 

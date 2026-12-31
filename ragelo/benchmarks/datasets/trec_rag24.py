@@ -4,8 +4,6 @@ The qrels and topics are public. The segments live in a 27 GB tar of gzipped JSO
 and never stored: only the labelled segments are kept.
 """
 
-from __future__ import annotations
-
 import json
 import logging
 import re

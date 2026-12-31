@@ -1,7 +1,5 @@
 """Evaluations per second of a benchmark run, kept beside the experiment so cached re-runs still report it."""
 
-from __future__ import annotations
-
 import json
 import statistics
 from dataclasses import asdict, dataclass

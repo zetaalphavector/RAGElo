@@ -1,8 +1,6 @@
 """Pairwise preference on LLMJudge: two passages of one query with different human labels stand in for two
 agents' answers, and the judge should prefer the one the assessors graded higher."""
 
-from __future__ import annotations
-
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass

@@ -1,7 +1,5 @@
 """LLMJudge (LLM4Eval, SIGIR 2024): TREC DL 2023 passages with NIST relevance labels on a 0-3 scale."""
 
-from __future__ import annotations
-
 import json
 import logging
 import urllib.request

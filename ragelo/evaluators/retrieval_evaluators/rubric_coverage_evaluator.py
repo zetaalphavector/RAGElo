@@ -1,7 +1,5 @@
 """Evaluator that grades a document by which of a query's rubric criteria it addresses"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel, Field, create_model
 
 from ragelo.evaluators.retrieval_evaluators.base_retrieval_evaluator import (

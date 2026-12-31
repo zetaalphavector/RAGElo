@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import logging
 from collections.abc import Callable
 from typing import Any, ClassVar, Generic, TypeVar, cast, get_type_hints

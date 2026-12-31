@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import pytest
 
 from ragelo import get_answer_evaluator, get_retrieval_evaluator

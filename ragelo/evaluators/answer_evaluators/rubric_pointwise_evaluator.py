@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pydantic import BaseModel, Field, create_model
 
 from ragelo.evaluators.answer_evaluators.answer_context import add_context

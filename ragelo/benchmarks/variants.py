@@ -1,7 +1,5 @@
 """The retrieval evaluator configurations the retrieval datasets can be evaluated with, by `--evaluator` name."""
 
-from __future__ import annotations
-
 from typing import Any
 
 # The definitions the NIST assessors labeled TREC DL 2023 with, from the LLMJudge challenge README.

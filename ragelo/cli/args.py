@@ -1,7 +1,5 @@
 """Typer commands that take one config object, with one CLI parameter per field of that config."""
 
-from __future__ import annotations
-
 import collections.abc
 import functools
 import inspect

@@ -1,7 +1,5 @@
 """The CLI's parameters are generated from the config classes by `ragelo.cli.args`."""
 
-from __future__ import annotations
-
 import inspect
 from collections.abc import Callable
 from typing import Annotated, Any, get_type_hints

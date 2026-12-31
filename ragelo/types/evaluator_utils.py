@@ -1,7 +1,5 @@
 """Utility functions for evaluator result-type resolution."""
 
-from __future__ import annotations
-
 from typing import Literal
 
 from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame

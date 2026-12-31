@@ -1,7 +1,5 @@
 """Label-level agreement between two sets of qrels over the pairs that are in both."""
 
-from __future__ import annotations
-
 import math
 import random
 from collections import Counter

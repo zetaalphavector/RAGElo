@@ -5,8 +5,6 @@ topic is evaluated against all of the topic's nuggets as support, partial_suppor
 shape of a RAGElo rubric, so a topic's nuggets become its rubric and each answer is evaluated against it.
 """
 
-from __future__ import annotations
-
 import json
 import random
 import statistics
