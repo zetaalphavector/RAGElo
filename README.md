@@ -154,6 +154,7 @@ elo_ranker.run(experiment)
 #   ------- Agents Elo Ratings -------
 #   agent1         : 1035.7(±2.9)
 #   agent2         : 961.3(±2.9)
+#   ± shows how much the rating changes with the order of the games.
 ```
 
 The experiment is saved as a JSON in `ragelo_cache/experiment_name.json`. 
@@ -597,6 +598,7 @@ Total evaluations: 2
 ------- Agents Elo Ratings -------
 agent1         : 1033.0(±0.0)
 agent2         : 966.0(±0.0)
+± shows how much the rating changes with the order of the games.
 ```
 
 By default, the experiment is saved to `ragelo_cache/<experiment>.json`, and its evaluations to `ragelo_cache/<experiment>_results.jsonl`. With `--output-file`, both files go to the folder of that file. The path is relative to `--data-dir`.

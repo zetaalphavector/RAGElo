@@ -26,6 +26,7 @@ def _render_elo_tournament(evaluation: EloTournamentResult, rich_print: bool = T
             rich.print(f"[bold white]{_agent:<15}[/bold white]: {rating:.1f}(±{std_dev:.1f})")
         else:
             print(f"{_agent:<15}: {rating:.1f} (±{std_dev:.1f})")
+    print("± shows how much the rating changes with the order of the games.")
 
 
 def _render_answer_evaluation(evaluation: AnswerEvaluatorResult, rich_print: bool = True):
