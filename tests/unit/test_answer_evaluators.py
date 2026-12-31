@@ -255,15 +255,14 @@ class TestPairwiseAnswerEvaluator:
         assert agent_a_answer == query.answers["agent1"].text
         assert agent_b_answer == query.answers["agent2"].text
 
-    def test_evaluation_no_documents(self, llm_provider_mock, empty_experiment, pairwise_answer_eval_config):
-        evaluator = PairwiseAnswerEvaluator.from_config(
-            config=pairwise_answer_eval_config, llm_provider=llm_provider_mock
-        )
-        empty_experiment.add_query("empty_query", "0")
-        empty_experiment.add_agent_answer("answer_a", "agent1", "0")
-        empty_experiment.add_agent_answer("answer_b", "agent2", "0")
-        query = empty_experiment["0"]
-        _ = evaluator.evaluate(query, answer_a=query.answers["agent1"], answer_b=query.answers["agent2"])
+    @pytest.mark.parametrize("include_raw_documents", [True, False])
+    def test_missing_documents_are_reported_only_if_they_are_expected(
+        self, llm_provider_mock, caplog, include_raw_documents
+    ):
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock, include_raw_documents=include_raw_documents)
+        query = Query(qid=f"no_documents_{include_raw_documents}", query="What is the capital of Brazil?")
+        evaluator.evaluate(query, answer_a="Brasília", answer_b="Rio de Janeiro")
+        assert ("No relevant documents" in caplog.text) is include_raw_documents
 
 
 class TestCustomPromptEvaluator:

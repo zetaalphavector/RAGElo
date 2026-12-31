@@ -217,7 +217,7 @@ class Experiment:
         Args:
             docs: The documents. The `qid` of each one names its query.
             force: Whether to replace the text and the metadata of documents that are already there.
-            exist_ok: Whether to skip the log message about a document that is already there.
+            exist_ok: Whether to skip the warning about a document that is already there with a different text.
         """
         for doc in docs:
             self.add_retrieved_doc(doc, force=force, exist_ok=exist_ok, should_save=False)
@@ -244,7 +244,7 @@ class Experiment:
             agent (Optional[str]): The agent that retrieved the document. Defaults to None.
             force (bool): Whether to replace the text and the metadata of the stored document. The new document
                 starts without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
-            exist_ok (bool): Whether to skip the log message about a document that is already there.
+            exist_ok (bool): Whether to skip the warning about a document that is already there with a different text.
             should_save (bool): Whether to persist the experiment state after adding the document.
                 Defaults to True.
         """
@@ -364,7 +364,7 @@ class Experiment:
             query_id (str | None): The query to which the answer should be added.
                 Required if the answer is a string.
             force (bool): Whether to overwrite an existing answer (see `Query.add_agent_answer`). Defaults to False.
-            exist_ok (bool): Whether to skip the log message about an answer that is already there.
+            exist_ok (bool): Whether to skip the warning about a different answer that is already there.
             should_save (bool): Whether to persist the experiment state after adding the answer.
                 Defaults to True.
         """
@@ -894,7 +894,7 @@ class Experiment:
             document_text_col (str): Name of the column with the document text. Defaults to 'document'.
             agent_col (str): Name of the column with the agent name. If it is None, or if the file does not have
                 this column, the documents are added without an agent.
-            exist_ok (bool): Whether to skip the log message about a document that is already there.
+            exist_ok (bool): Whether to skip the warning about a document that is already there with a different text.
         """
         documents_read = 0
         warned_queries = set()
@@ -913,13 +913,10 @@ class Experiment:
                     warned_queries.add(qid)
                     logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
                 continue
-            if (doc_obj := self.queries[qid].retrieved_docs.get(did)) is None:
-                doc_obj = Document(qid=qid, did=did, text=row["text"])
-                doc_obj.add_metadata(metadata)
-                documents_read += 1
-            if agent is not None:
-                doc_obj.add_retrieved_by(agent, exist_ok=exist_ok)
-            self.add_retrieved_doc(doc_obj, exist_ok=exist_ok, should_save=False)
+            documents_read += did not in self.queries[qid].retrieved_docs
+            doc = Document(qid=qid, did=did, text=row["text"])
+            doc.add_metadata(metadata)
+            self.add_retrieved_doc(doc, agent=agent, exist_ok=exist_ok, should_save=False)
         if documents_read > 0:
             logger.info(f"Loaded {documents_read} new documents from {file_path}")
             self.save()
@@ -995,7 +992,7 @@ class Experiment:
             answer_col (str): Name of the column with the answer text. Defaults to 'answer'.
             query_id_col (str): Name of the column with the query id.
                 Defaults to a common name, such as 'qid' or 'query_id'.
-            exist_ok (bool): Whether to skip the log message about an answer that is already there.
+            exist_ok (bool): Whether to skip the warning about a different answer that is already there.
         """
         answers_read = 0
         warned_queries = set()
@@ -1007,13 +1004,9 @@ class Experiment:
                     warned_queries.add(qid)
                     logger.warning(f"Query {qid} found in {file_path} but not found in queries. Skipping")
                 continue
-            if agent not in self.queries[qid].answers:
-                answer_obj = AgentAnswer(qid=qid, agent=agent, text=row["answer"])
-                answer_obj.add_metadata(metadata)
-                self.add_agent_answer(answer_obj, exist_ok=exist_ok, should_save=False)
-                answers_read += 1
-            elif not exist_ok:
-                logger.info(f"Answer from agent {agent} already exists in query {qid}. Skipping")
+            answer = AgentAnswer(qid=qid, agent=agent, text=row["answer"])
+            answer.add_metadata(metadata)
+            answers_read += self.add_agent_answer(answer, exist_ok=exist_ok, should_save=False)
         if answers_read > 0:
             logger.info(f"Loaded {answers_read} answers from {file_path}")
             self.save()

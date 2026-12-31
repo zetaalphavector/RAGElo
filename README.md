@@ -354,7 +354,7 @@ for failure in failures:
     print(failure.qid, failure.exception)
 ```
 
-The Elo ranker needs games that are already evaluated, and raises an error if there are none. To see the log messages, such as skipped CSV rows, call `ragelo.configure_logging()`.
+The Elo ranker needs games that are already evaluated, and raises an error if there are none. RAGElo shows warnings, for example about skipped CSV rows. To see all log messages, call `ragelo.configure_logging("INFO")`.
 
 To get the evaluations as a table, with one row for each evaluation:
 

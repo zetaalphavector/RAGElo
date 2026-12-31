@@ -336,7 +336,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             if self.config.document_filter is not None and not self.config.document_filter(d):
                 continue
             documents.append(d)
-        if len(documents) == 0:
+        if not documents and (query.retrieved_docs or self.config.include_raw_documents):
             _warn_about_missing_documents(query.qid)
         return documents
 

@@ -3,8 +3,6 @@ import logging
 from rich.console import Console
 from rich.logging import RichHandler
 
-logging.getLogger("ragelo").addHandler(logging.NullHandler())
-
 
 def configure_logging(level: int | str = "WARNING", *, rich: bool = True) -> None:
     """Configure the ``ragelo`` logger.
@@ -17,11 +15,6 @@ def configure_logging(level: int | str = "WARNING", *, rich: bool = True) -> Non
         numeric_level = logging.getLevelName(level.upper())
         level = numeric_level if isinstance(numeric_level, int) else logging.WARNING
 
-    lib_logger = logging.getLogger("ragelo")
-    lib_logger.setLevel(level)
-
-    lib_logger.handlers = [h for h in lib_logger.handlers if isinstance(h, logging.NullHandler)]
-
     if rich:
         console = Console(soft_wrap=True, width=10_000)
         handler: logging.Handler = RichHandler(console=console, rich_tracebacks=True, show_time=False, show_path=False)
@@ -29,4 +22,7 @@ def configure_logging(level: int | str = "WARNING", *, rich: bool = True) -> Non
     else:
         handler = logging.StreamHandler()
         handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-    lib_logger.addHandler(handler)
+
+    lib_logger = logging.getLogger("ragelo")
+    lib_logger.setLevel(level)
+    lib_logger.handlers = [handler]

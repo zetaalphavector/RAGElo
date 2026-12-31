@@ -79,7 +79,7 @@ class Query(BaseModel):
         if self.metadata is None:
             self.metadata = {}
         for k in metadata:
-            if k in self.metadata:
+            if k in self.metadata and self.metadata[k] != metadata[k]:
                 logger.warning(
                     f"Metadata {k} for query {self.qid} is being overwritten!\n"
                     f"Old metadata: {self.metadata[k]}\n"
@@ -125,7 +125,7 @@ class Query(BaseModel):
             agent str: The agent that retrieved the document.
             force bool: Whether to replace the text and the metadata of the stored document. The new document starts
                 without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
-            exist_ok bool: Whether to skip the log message about a document that is already there.
+            exist_ok bool: Whether to skip the warning about a document that is already there with a different text.
         """
         stored = self.retrieved_docs.get(doc.did)
         if stored is None:
@@ -133,8 +133,11 @@ class Query(BaseModel):
         elif force and (stored is doc or (stored.text, stored.metadata) != (doc.text, doc.metadata)):
             kept = {"evaluations": {}, "retrieved_by": dict(stored.retrieved_by)}
             stored = self.retrieved_docs[doc.did] = doc.model_copy(update=kept, deep=True)
-        elif not force and not exist_ok:
-            logger.info(f"Query {self.qid} already has a document {doc.did}.")
+        elif not force and not exist_ok and stored.text != doc.text:
+            logger.warning(
+                f"Query {self.qid} already has a document {doc.did} with a different text. The new text is ignored. "
+                "Use force=True to replace the old one."
+            )
         stored.retrieved_by.update(doc.retrieved_by)
         if agent is not None:
             stored.add_retrieved_by(agent, score, force, exist_ok)
@@ -145,18 +148,25 @@ class Query(BaseModel):
             answer AgentAnswer: The answer object to add to the query.
             force bool: Whether to replace the stored answer. The query stores a copy of the new answer. That copy and
                 its games start without evaluations. An equal copy of the stored answer changes nothing.
-            exist_ok bool: Whether to skip the log message about an answer that is already there.
+            exist_ok bool: Whether to skip the warning about a different answer that is already there.
         """
         agent = answer.agent
         stored = self.answers.get(agent)
-        if stored and not force:
-            if not exist_ok:
-                logger.info(f"Answer from agent {answer.agent} already exists in query {self.qid}")
-            return False
+
+        def is_different(held: AgentAnswer) -> bool:
+            ignored = {"evaluations"}
+            return held.model_dump(exclude=ignored) != answer.model_dump(exclude=ignored)
 
         def is_outdated(held: AgentAnswer) -> bool:
-            ignored = {"evaluations"}
-            return held is answer or held.model_dump(exclude=ignored) != answer.model_dump(exclude=ignored)
+            return held is answer or is_different(held)
+
+        if stored and not force:
+            if not exist_ok and is_different(stored):
+                logger.warning(
+                    f"Query {self.qid} already has a different answer from agent {agent}. The new answer is ignored. "
+                    "Use force=True to replace the old one."
+                )
+            return False
 
         if stored is None:
             self.answers[agent] = answer

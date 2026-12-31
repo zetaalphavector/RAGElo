@@ -214,7 +214,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             result = await self._evaluate_prompts(query, evaluable, prompts)
         except Exception as error:  # noqa: BLE001
             result = self._build_result(query, evaluable, exception=describe_exception(error))
-            logger.warning(
+            logger.info(
                 f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {result.exception}"
             )
         result.fingerprint = fingerprint

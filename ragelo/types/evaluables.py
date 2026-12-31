@@ -46,7 +46,7 @@ class Evaluable(BaseModel, Generic[T_Result]):
         if self.metadata is None:
             self.metadata = {}
         for k in metadata:
-            if k in self.metadata:
+            if k in self.metadata and self.metadata[k] != metadata[k]:
                 logger.warning(
                     f"Metadata {k} for {self.__class__.__name__}"
                     " is being overwritten!\n"
