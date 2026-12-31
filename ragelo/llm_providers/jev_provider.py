@@ -26,12 +26,12 @@ class _Batch:
 
 
 class JevProvider(BaseLLMProvider):
-    """TypeSafe's Jev answers typed questions about a state with probabilities and generates no text, so only
-    the jev evaluators can use it. The subclasses differ in how they reach it, and all return a `JevResponse`.
+    """Base class of the providers for Jev.
 
-    Prompts that share a `batch_key` and arrive within `config.batch_wait` seconds are asked in one request, up
-    to `config.batch_size` of them, which costs fewer input tokens. A batch only forms
-    from calls that are in flight together, so it needs `n_threads` of that size.
+    Jev answers questions with probabilities and does not write text. Only the jev evaluators can use it.
+
+    Up to `batch_size` prompts for the same query are sent in one request, which uses fewer tokens. The prompts must arrive
+    within `batch_wait` seconds. Set `n_threads` to at least `batch_size`.
     """
 
     config: JevConfiguration
@@ -106,7 +106,10 @@ class JevProvider(BaseLLMProvider):
 
     @staticmethod
     def __shares(usage: LLMUsage | None, n: int) -> list[LLMUsage | None]:
-        """Equal shares of a request's tokens, with the remainder on the first so the shares add up to it."""
+        """Returns equal shares of the tokens of a request.
+
+        The first share also gets the remainder.
+        """
         if usage is None:
             return [None] * n
         shares: list[LLMUsage | None] = []

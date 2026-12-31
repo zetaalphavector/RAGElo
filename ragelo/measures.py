@@ -1,7 +1,6 @@
-"""Resolution and classification of `ir_measures` measures.
+"""Functions for the metrics of `ir_measures`.
 
-`ir_measures` is an optional dependency (`pip install 'ragelo[eval]'`), so it is imported behind
-a flag here and every helper raises a helpful ImportError when it is missing.
+`ir_measures` is optional. Without it, the functions raise an ImportError that says how to install it.
 """
 
 from __future__ import annotations
@@ -34,12 +33,11 @@ _IMPORT_ERROR = (
 
 
 def parse_measure(metric: str | Measure) -> Measure:
-    """Resolve a measure from a `NAME`, `NAME@CUTOFF` or `NAME(param=value,...)@CUTOFF` string.
+    """Returns the metric with a name, such as `nDCG@10`.
 
-    `ir_measures.parse_measure` evaluates the parameter list through `ast.Num`, which was removed
-    in Python 3.14, so every metric string fails there. Resolving against the registry directly
-    keeps measure strings working on every supported interpreter. Measure objects pass through, so
-    callers can build them with `ir_measures.nDCG @ 10` and skip parsing entirely.
+    Other examples are `P` and `ERR(max_rel=2)@10`. A metric object is returned as it is.
+
+    `ir_measures.parse_measure` does not work in Python 3.14, because it uses `ast.Num`.
     """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
@@ -84,10 +82,9 @@ def _parse_value(value: str) -> Any:
 
 
 def make_qrel(query_id: str, doc_id: str, relevance: int, subtopic: str | None = None) -> Qrel:
-    """Build one qrel row, optionally scoped to a subtopic.
+    """Returns one row of the qrels.
 
-    `ir_measures` carries the subtopic id in the `iteration` field, which is the only qrels shape
-    that coverage measures can read.
+    `ir_measures` reads the subtopic from the field `iteration`.
     """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
@@ -139,9 +136,8 @@ def paired_permutation_pvalue(deltas: Sequence[float], n_permutations: int = 10_
 
 
 def is_coverage_measure(measure: Measure) -> bool:
-    """Whether a measure scores information coverage over subtopics rather than document relevance.
+    """Returns whether a metric measures coverage.
 
-    Coverage measures (`alpha_nDCG`, `StRecall`, `NRBP`, ...) reward a ranking that collectively
-    addresses every subtopic of a query, so they read subtopic qrels rather than flat ones.
+    These metrics, such as `StRecall`, need the criteria covered by each document, not only its relevance.
     """
     return type(measure).__module__ == DIVERSITY_MODULE

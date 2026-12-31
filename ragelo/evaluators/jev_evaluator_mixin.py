@@ -27,8 +27,10 @@ class JevEvaluatorMixin:
             )
 
     def _batch_key(self, query: Query) -> str:
-        """What is evaluated for one query shares its requests. Two experiments reuse query ids, so the key names
-        this query object and not only its id."""
+        """Returns the key of the requests to join.
+
+        The key identifies this query object. The query id is not enough, because two experiments can use the same one.
+        """
         return f"{self.name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
 
     @staticmethod
@@ -40,10 +42,10 @@ class JevEvaluatorMixin:
 
 
 class JevRubricEvaluatorMixin(JevEvaluatorMixin):
-    """Asks Jev one question per rubric criterion, all in a single request.
+    """Asks Jev one question for each criterion.
 
-    Jev cannot write a rubric, so the queries need one already, or the evaluator needs a
-    `rubric_generator` backed by an LLM.
+    All the questions are in one request. Jev cannot write a rubric. The queries need one already, or the evaluator needs
+    a `rubric_generator` with an LLM.
     """
 
     unsupported_options = (

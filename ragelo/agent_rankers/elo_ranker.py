@@ -221,12 +221,21 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         retrieval_evaluator: BaseRetrievalEvaluator | None = None,
         agent_callable: Callable[[str, str], Awaitable[tuple[str, list[Any]]]] | None = None,
     ) -> EloTournamentResult:
-        """Estimate Elo for a brand-new agent with minimal games.
+        """Estimates the rating of a new agent.
 
-        Strategy:
-        - If no opponents exist, return initial score.
-        - Pick up to 3 informative opponents and high-entropy questions.
-        - Stop early when Wilson CI is sufficiently tight or max budget reached.
+        The agent plays up to 10 games, against up to 3 opponents. The games stop early if the result is clear.
+
+        Args:
+            experiment: The experiment with the answers of the other agents.
+            new_agent: The name of the new agent.
+            answer_evaluator: The pairwise evaluator for the games.
+            retrieval_evaluator: Evaluates the documents before the games.
+            agent_callable: An async function that takes a query id and a text, and returns the answer and the documents of
+                the new agent. It is called for the queries without an answer from the agent.
+
+        Raises:
+            ValueError: If the evaluator is not pairwise, or if the agent has no answers and there is no
+                `agent_callable`.
         """
         return call_async_fn(
             self.add_agent_without_games_async,

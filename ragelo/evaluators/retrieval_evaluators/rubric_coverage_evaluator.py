@@ -21,18 +21,9 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
     """Checks which criteria of a rubric are covered by a document. The score is the number of covered criteria. If the
     query has no rubric, RAGElo generates one.
 
-    Where a relevance evaluator asks for one holistic score, this decomposes the judgement into
-    the query's rubric (`query.rubric`) and asks the LLM to verify each criterion separately, so
-    the judgement is inspectable criterion by criterion. The rubric is an artifact settled before
-    evaluation starts: set on the query, taken from `config.rubrics`, or generated in the
-    prepare phase from `config.rubric_source` (the pooled documents or the reference answer).
-
-    With `config.graduated_scoring` each criterion is scored 0 to `config.max_score` with its own
-    reasoning instead of a yes/no flag.
-
-    The result carries the addressed criteria, letting the same judgement feed both flat qrels
-    (`score` = how many criteria the document addresses, fractional when graduated) and
-    subtopic qrels for coverage measures such as `StRecall` and `alpha_nDCG`.
+    The judge evaluates each criterion separately. With `graduated_scoring`, each criterion gets a score from 0 to
+    `max_score` and its own reasoning. The result also lists the covered criteria. The coverage metrics, such as `StRecall`,
+    use that list.
     """
 
     config: RubricCoverageEvaluatorConfig

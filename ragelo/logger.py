@@ -5,11 +5,11 @@ from rich.logging import RichHandler
 
 
 def configure_logging(level: int | str = "WARNING", *, rich: bool = True) -> None:
-    """Configure the ``ragelo`` logger.
+    """Sets how RAGElo prints its log messages.
 
     Args:
-        level: Logging level (int or name). Examples: ``"INFO"``, ``"DEBUG"``, ``logging.INFO``.
-        rich: If True, use RichHandler for colored output; otherwise plain StreamHandler.
+        level: The lowest level to print, such as "INFO" or `logging.INFO`.
+        rich: Whether to print with colors.
     """
     if isinstance(level, str):
         numeric_level = logging.getLevelName(level.upper())

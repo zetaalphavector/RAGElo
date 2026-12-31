@@ -51,7 +51,7 @@ class AgentRanker(Generic[T_RankerConfig]):
         """Returns the name of the evaluator to rank.
 
         Raises:
-            ValueError: If the option names no evaluator with games, or if there are several to choose from.
+            ValueError: If the chosen evaluator does not have games, or if none is chosen and several have games.
         """
         games = [game for query in experiment for game in query.pairwise_games.values()]
         names = sorted({name for game in games for name, result in game.evaluations.items() if result.winner})

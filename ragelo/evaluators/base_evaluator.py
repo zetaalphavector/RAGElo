@@ -68,7 +68,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         """Evaluates everything without a current evaluation.
 
         The evaluations are stored in the experiment, also the failed ones. A failed call does not stop the
-        others. A warning at the end tells the user how many evaluations failed.
+        others. A warning at the end contains the number of failures.
 
         Args:
             experiment: The experiment to evaluate.

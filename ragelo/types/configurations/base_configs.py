@@ -45,10 +45,10 @@ class Configuration(BaseModel):
 class OutputConfig(Configuration):
     model_config = ConfigDict(populate_by_name=True)
 
-    rich_print: bool = Field(default=False, description="Use rich to print colorful outputs.")
+    rich_print: bool = Field(default=False, description="Whether to print with colors.")
     show_results: bool = Field(
         default=False,
-        description="Whether to render evaluation result tables and summaries to the console.",
+        description="Whether to print the results.",
         validation_alias=AliasChoices("show_results", "verbose"),
     )
 
@@ -61,7 +61,7 @@ class BaseConfig(OutputConfig):
     llm_provider_name: str = Field(default="openai", description="The name of the LLM provider to be used.")
     use_progress_bar: bool = Field(
         default=True,
-        description="Whether or not to show a progress bar while running the evaluations.",
+        description="Whether to show a progress bar.",
     )
     n_threads: int = Field(
         default=1,

@@ -33,9 +33,8 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
     """Scores how relevant a document is to the query, with the Jev model instead of an LLM. Jev answers one yes/no
     question, and the score comes from the probability of a yes.
 
-    With `boolean_question=False` it is a score question over the relevance grades. The yes-probability
-    is scaled to the top grade, so on a 0-2 scale a document rounds to grade 2 from a probability of
-    0.75 and to grade 1 from 0.25.
+    The probability is scaled to the highest grade. On a scale from 0 to 2, a probability of 0.75 or more rounds to grade
+    2, and a probability of 0.25 or more to grade 1. With `boolean_question=False`, Jev chooses one of the grades.
     """
 
     config: JevRetrievalEvaluatorConfig
@@ -76,7 +75,10 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
         return int(answer.label)
 
     def _reasoning(self, answer: JevAnswer) -> str:
-        """Answer evaluators quote a document's relevance reasoning in their prompts, so it says what Jev found."""
+        """Returns what Jev found, as a sentence.
+
+        The answer evaluators show it to their judge.
+        """
         if answer.probability is not None:
             return f"Jev gives a probability of {answer.probability:.2f} that the document is relevant."
         return f"Jev's most likely relevance grade: {self.relevance_grades[int(answer.label)]}"
@@ -86,9 +88,8 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
 class JevRDNAMEvaluator(JevEvaluatorMixin, RDNAMEvaluator):
     """Scores how relevant a document is to the query, like `RDNAM`, but with the Jev model instead of an LLM.
 
-    Jev gets one score question for the relevance and one per aspect.
-    The stored scores are Jev's expected levels, so they are fractional like RDNAM's annotator averages.
-    Jev answers every question on its own, so the aspects are reported without informing the relevance.
+    Jev answers one question about the relevance, and one about each aspect. The aspects do not change the relevance. The
+    score is the expected grade and can have decimals.
     """
 
     config: JevRDNAMEvaluatorConfig

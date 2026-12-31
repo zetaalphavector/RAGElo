@@ -23,7 +23,7 @@ Positional = Annotated[str, typer.Argument()]
 class BaseCLIConfig(BaseConfig):
     experiment_name: str = Field(
         default="experiment",
-        description="The name of the experiment to run. This is also used as the local cache file name",
+        description="The name of the experiment. It is also used in the names of its files.",
     )
     data_dir: str = Field(
         default="data",
@@ -31,21 +31,21 @@ class BaseCLIConfig(BaseConfig):
     )
     queries_csv_file: Positional = Field(
         default="queries.csv",
-        description="The path to the queries CSV file. The file should contain at least the following columns: "
-        "qid, query. Any additional columns will be considered as metadata.",
+        description="The CSV file with the queries. It needs these columns: "
+        "qid, query. The other columns are metadata.",
     )
     show_results: bool = Field(
         default=True,
-        description="Whether to render evaluation result tables and summaries to the console.",
+        description="Whether to print the results.",
         validation_alias=AliasChoices("show_results", "verbose"),
     )
     output_file: str | None = Field(
         default=None,
-        description="The path to the output file where the results will be saved.",
+        description="The JSON file for the experiment. The evaluations go to another file in the same folder.",
     )
     rich_print: bool = Field(
         default=True,
-        description="Use rich to print colorful outputs.",
+        description="Whether to print with colors.",
     )
     model: str | None = Field(
         default=None,
@@ -58,14 +58,14 @@ class CLIEvaluatorConfig(BaseCLIConfig):
     documents_csv_file: Positional = Field(
         default="documents.csv",
         description=(
-            "The path to the documents CSV file. The file should contain at least the following columns: "
-            "qid, did, document. Any additional columns will be considered as metadata."
+            "The CSV file with the documents. It needs these columns: "
+            "qid, did, document. The other columns are metadata."
         ),
     )
     answers_csv_file: Positional = Field(
         default="answers.csv",
-        description="The path to the answers CSV file. The file should contain at least the following columns: "
-        "qid, agent, answer. Any additional columns will be considered as metadata. Ignored on Retrieval Evaluators.",
+        description="The CSV file with the answers. It needs these columns: "
+        "qid, agent, answer. The other columns are metadata. Not used by the retrieval evaluators.",
     )
 
 
@@ -100,13 +100,13 @@ class CLIPairwiseEvaluatorConfig(CLIEvaluatorConfig, PairwiseEvaluatorConfig):
 class CLIConfig(BaseCLIConfig):
     documents_csv_file: Positional = Field(
         default="documents.csv",
-        description="The path to the documents CSV file. The file should contain at least the following columns: "
-        "qid, did, document. Any additional columns will be considered as metadata.",
+        description="The CSV file with the documents. It needs these columns: "
+        "qid, did, document. The other columns are metadata.",
     )
     answers_csv_file: Positional = Field(
         default="answers.csv",
-        description="The path to the answers CSV file. The file should contain at least the following columns: "
-        "qid, agent, answer. Any additional columns will be considered as metadata.",
+        description="The CSV file with the answers. It needs these columns: "
+        "qid, agent, answer. The other columns are metadata.",
     )
 
     n_games_per_query: int = Field(

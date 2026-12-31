@@ -56,11 +56,9 @@ def swap_pairwise_labels(text: str) -> str:
 
 @runtime_checkable
 class GradedJudgment(Protocol):
-    """A judgment that contributes a relevance label to qrels.
+    """An answer with a relevance score.
 
-    The metrics layer consumes this rather than reaching into a concrete answer format, so an
-    evaluator with a new payload needs no change there. `None` means the judgment carries no usable label and
-    the document stays without a label.
+    `get_qrels` calls `relevance()`. None means that the document has no score.
     """
 
     def relevance(self) -> float | int | None: ...
@@ -68,10 +66,9 @@ class GradedJudgment(Protocol):
 
 @runtime_checkable
 class SubtopicJudgment(Protocol):
-    """A judgment that contributes subtopic labels to diversity qrels.
+    """An answer that lists the covered criteria.
 
-    A query's subtopics are the facets a complete answer must cover, so a document addressing only
-    some of them is partial coverage. Coverage measures need one qrel per addressed subtopic.
+    `get_rubric_qrels` calls `subtopics()` and creates one row for each criterion.
     """
 
     def subtopics(self) -> list[str]: ...
@@ -207,10 +204,9 @@ class PairwiseEvaluationAnswer(EvaluationAnswer):
 
 
 class RDNAMEvaluationAnswer(RetrievalEvaluationAnswer):
-    """The stored RDNAM judgment: the mean over the annotators, with the aspects when they were asked for.
+    """The mean score of the annotators, and the aspects if they were requested.
 
-    The evaluator builds the schema the LLM answers from its config, so none of these fields are
-    LLM-facing.
+    The LLM does not see these fields.
     """
 
     # Narrowing the discriminator in a subclass is intended: an RDNAM payload must not
@@ -314,14 +310,10 @@ class CriterionEvaluation(BaseModel):
         )
 
     def merge_with_canonicalized(self, other: Self) -> Self:
-        """Merge this criterion evaluation with another in the same A-vs-B perspective.
+        """Combines the evaluations of both answer orders.
 
-        Used to reconcile bidirectional pairwise judgments after the reversed
-        evaluation has been canonicalized via :py:meth:`swap_perspective`. The
-        per-criterion winner agrees with both directions when they match; if
-        they disagree, the merged winner is ``C`` (tie). Numeric scores and
-        confidence are averaged; tag/evidence lists are unioned. Free-text
-        fields are kept from ``self`` (the forward direction).
+        Swap the reversed evaluation with `swap_perspective` first. If the two winners are different, the result is a tie
+        (`C`). Scores and confidence are averaged. Tags and evidence come from both. Free text comes from `self`.
         """
         if self.winner == other.winner:
             merged_winner: PairwiseCriterionWinner = self.winner
@@ -467,13 +459,10 @@ class RubricAnswerFormat(EvaluationAnswer):
         )
 
     def merge_with_canonicalized(self, other: Self) -> Self:
-        """Merge this rubric answer with another in the same A-vs-B perspective.
+        """Combines the evaluations of both answer orders.
 
-        Used to reconcile bidirectional pairwise judgments after the reversed evaluation has been
-        canonicalized via :py:meth:`swap_perspective`. Per-criterion records are merged by
-        ``criterion_name`` via :py:meth:`CriterionEvaluation.merge_with_canonicalized`; criteria
-        that appear in only one direction are kept as-is. Free-text fields are kept from ``self``
-        (the forward direction). The aggregates follow from the merged criteria.
+        Swap the reversed evaluation with `swap_perspective` first. The criteria are combined by name. A criterion that is only
+        in one of the two is kept as it is. Free text comes from `self`.
         """
         other_by_name = {c.criterion.criterion_name: c for c in other.criteria}
         merged_criteria: list[CriterionEvaluation] = []
@@ -533,12 +522,10 @@ class RubricSchema(BaseModel):
 
 
 class RubricCoverageAnswerFormat(EvaluationAnswer):
-    """Output format for evaluating which of a query's rubric criteria a retrieved document addresses.
+    """The criteria covered by a document.
 
-    The LLM answers one criterion at a time through a per-query response schema, so
-    `criteria_addressed` is assembled by the evaluator rather than free-listed by the LLM.
-    `score` is the number of criteria addressed, which makes the flat qrels read as a graded
-    relevance label while `criteria_addressed` feeds subtopic qrels for coverage measures.
+    `score` is the number of covered criteria. The evaluator fills in `criteria_addressed` from the answers of the LLM,
+    and the coverage metrics use it.
     """
 
     answer_format: SkipJsonSchema[Literal["rubric_coverage"]] = "rubric_coverage"

@@ -111,7 +111,10 @@ GUIDELINES_BLOCK = string_to_template("""
 
 
 def with_guidelines(system_prompt: str | None, guidelines: str | None) -> str | None:
-    """Appends the author's guidelines to a rendered system prompt; a blank value leaves it untouched."""
+    """Adds the guidelines to a system prompt.
+
+    The prompt does not change if the guidelines are empty.
+    """
     text = (guidelines or "").strip()
     if not text:
         return system_prompt

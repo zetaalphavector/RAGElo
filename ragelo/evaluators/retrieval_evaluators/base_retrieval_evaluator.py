@@ -66,14 +66,16 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         query_metadata: dict[str, Any] | None = None,
         document_metadata: dict[str, Any] | None = None,
     ) -> RetrievalEvaluatorResult:
-        """Evaluates one document for a query.
+        """Evaluates one document.
+
+        The result is not stored.
+
         Args:
-            query (Query | str): The query to evaluate.
-                If a string is provided, a Query object will be created with the provided query_metadata.
-            document (Document | str): The document to evaluate.
-                If a string is provided, a Document object will be created with the provided document_metadata.
-            query_metadata (dict[str, Any] | None): The metadata for the query.
-            document_metadata (dict[str, Any] | None): The metadata for the document.
+            query: The query, or its text.
+            document: The document, or its text.
+            query_metadata: The metadata of the query.
+            document_metadata: The metadata of the document.
+
         Raises:
             ValueError: If the evaluation fails.
         """
