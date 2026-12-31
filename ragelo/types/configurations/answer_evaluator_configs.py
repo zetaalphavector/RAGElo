@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from typing import ClassVar
 
@@ -42,7 +43,9 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
 
     @field_validator("user_prompt", mode="after")
     def validate_user_prompt(cls, prompt: Template) -> Template:
-        placeholders = get_placeholders(prompt)
+        placeholders = {
+            re.sub(r"\.(rendered_text|final_response|conversation)$", ".text", p) for p in get_placeholders(prompt)
+        }
         missing = sorted(cls.required_placeholders - placeholders)
         if missing:
             raise ValueError(f"The user prompt is missing placeholders: {', '.join(missing)}")
@@ -104,7 +107,8 @@ class CustomPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
     user_prompt: Template = Field(
         description=(
             "User prompt to use for the evaluator. Should contain at least a {{ query.query }}, a "
-            "{{ game.agent_a_answer.text }}, and a {{ game.agent_b_answer.text }} placeholder."
+            "{{ game.agent_a_answer.text }}, and a {{ game.agent_b_answer.text }} placeholder. If the answers are "
+            "conversations, use `rendered_text` instead of `text`."
         )
     )
     result_type: type[PairwiseEvaluationAnswer] | None = Field(
@@ -124,7 +128,7 @@ class CustomPromptAnswerEvaluatorConfig(BaseAnswerEvaluatorConfig):
     user_prompt: Template = Field(
         default_factory=lambda: string_to_template(
             "retrieved documents: {% for document in documents %}{{document.text}}\n{% endfor %} "
-            "query: {{query.query}} answer: {{answer.text}}"
+            "query: {{query.query}} answer: {{answer.rendered_text}}"
         ),
         description=(
             "The user prompt to use for the evaluator. Should contain at least a {{ query.query }} and "

@@ -70,14 +70,17 @@ CITATION_QUALITY_USER_PROMPT = string_to_template(
 
 
 def get_evidence_snippets(query: Query, config_snippets: dict[str, list[str]] | None) -> list[str]:
+    """Returns the evidence for a query.
+
+    The evidence in a rubric can be the id of a document. It is replaced with the text of the document.
+    """
     if config_snippets and query.qid in config_snippets:
         return config_snippets[query.qid]
 
-    rubric_evidence = [snippet for criterion in query.rubric for snippet in criterion.evidence]
-    if rubric_evidence:
-        return rubric_evidence
-
-    return [doc.text for doc in query.retrieved_docs.values() if doc.text]
+    texts = {did: document.text for did, document in query.retrieved_docs.items() if document.text}
+    evidence = [snippet for criterion in query.rubric for snippet in criterion.evidence]
+    snippets = [texts.get(snippet.strip("[] "), snippet) for snippet in evidence]
+    return list(dict.fromkeys(snippets or texts.values()))
 
 
 async def evaluate_evidence_recall(
@@ -99,13 +102,17 @@ async def evaluate_evidence_recall(
     llm_response = await llm_provider.call_async(llm_input, response_schema=EvidenceRecallSchema)
 
     evaluations: list[EvidenceSnippetEvaluation] = llm_response.parsed_answer.evaluations
-    snippets_found = sum(1 for e in evaluations if e.present)
-    total = len(evaluations)
+    if len(evaluations) != len(snippets):
+        logger.warning(
+            f"The judge checked {len(evaluations)} of {len(snippets)} evidence snippets. The others count as missing."
+        )
+    total = len(snippets)
+    snippets_found = min(sum(evaluation.present for evaluation in evaluations), total)
     return EvidenceRecallResult(
         snippet_evaluations=evaluations,
         snippets_found=snippets_found,
         total_snippets=total,
-        recall=snippets_found / total if total > 0 else 0.0,
+        recall=snippets_found / total,
     )
 
 

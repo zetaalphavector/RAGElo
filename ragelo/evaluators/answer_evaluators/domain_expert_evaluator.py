@@ -26,7 +26,7 @@ class PairwiseDomainExpertEvaluator(PairwiseAnswerEvaluator):
         {%- elif annotation or reasoning %}
         For each cited document, you will be provided with its relevance evaluation.
         {%- endif %}
-        {%- if not reasoning %}
+        {%- if annotation %}
         Each document is scored in a scale of 0 to 2, where:
             - 0: the document is not relevant to the query
             - 1: the document is somewhat relevant to the query

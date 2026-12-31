@@ -169,7 +169,8 @@ class TestAnswerContext:
         options = {
             "domain_expert": {"expert_in": "Finance"},
             "custom_pairwise": {
-                "user_prompt": "{{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
+                "user_prompt": "{{ query.query }} {{ game.agent_a_answer.rendered_text }} "
+                "{{ game.agent_b_answer.rendered_text }}"
             },
         }.get(name, {})
         alpha, zeta = (

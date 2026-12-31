@@ -140,12 +140,24 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 agent_a_answer=evaluable.agent_b_answer,
                 agent_b_answer=evaluable.agent_a_answer,
             )
+            self.__check_conversation("game.agent_a_answer", evaluable.agent_a_answer)
+            self.__check_conversation("game.agent_b_answer", evaluable.agent_b_answer)
             prompts = [self._build_message_pairwise(query, game) for game in (evaluable, reversed_game)]
         elif isinstance(evaluable, AgentAnswer):
+            self.__check_conversation("answer", evaluable)
             prompts = [self._build_message(query, evaluable)]
         else:
             raise TypeError(f"can't evaluate a {type(evaluable).__name__} in an Answer Evaluator")
         return [self._with_guidelines(prompt) for prompt in prompts]
+
+    def __check_conversation(self, name: str, answer: AgentAnswer) -> None:
+        """Raises an error if the prompt would show None instead of a conversation."""
+        fields = [f"{name}.{field}" for field in ("conversation", "rendered_text", "final_response")]
+        if answer.conversation and self.config.user_prompt and not self.__is_in_prompt(*fields):
+            raise ValueError(
+                f"The answer of {answer.agent} is a conversation, and the prompt only uses `{name}.text`. "
+                f"Use `{name}.rendered_text` instead."
+            )
 
     async def _evaluate_prompts(self, query: Query, evaluable: Evaluable, prompts: list[LLMInputPrompt]) -> T_Result:
         if isinstance(evaluable, PairwiseGame):
@@ -303,6 +315,13 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             warn_once(
                 f"`include_relevance_score` is set in the {self.name} evaluator, but at least one retrieved document "
                 "doesn't have a score. Run a retrieval evaluator first."
+            )
+        elif documents and not (
+            self.config.user_prompt or self.config.include_raw_documents or any(d.evaluation for d in documents)
+        ):
+            warn_once(
+                f"The {self.name} evaluator does not show the documents to the judge, because they have no evaluations. "
+                "Run a retrieval evaluator first, or set `include_raw_documents=True`."
             )
         return documents
 

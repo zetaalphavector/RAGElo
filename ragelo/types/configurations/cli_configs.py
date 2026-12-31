@@ -81,20 +81,24 @@ class CLIRDNAMEvaluatorConfig(CLIEvaluatorConfig, RDNAMEvaluatorConfig):
     user_prompt: Template | None = None
 
 
-class CLIPairwiseDomainExpertEvaluatorConfig(CLIEvaluatorConfig, PairwiseDomainExpertEvaluatorConfig):
+class CLIAnswerEvaluatorConfig(CLIEvaluatorConfig):
     add_reasoning: bool = Field(
         default=False,
         description="Evaluate the documents with the `reasoner` evaluator first, and add the results to the "
         "prompts of the games.",
     )
-
-
-class CLIPairwiseEvaluatorConfig(CLIEvaluatorConfig, PairwiseEvaluatorConfig):
-    add_reasoning: bool = Field(
-        default=False,
-        description="Evaluate the documents with the `reasoner` evaluator first, and add the results to the "
-        "prompts of the games.",
+    include_raw_documents: bool = Field(
+        default=True,
+        description="Whether to include the text of the documents in the prompt.",
     )
+
+
+class CLIPairwiseDomainExpertEvaluatorConfig(CLIAnswerEvaluatorConfig, PairwiseDomainExpertEvaluatorConfig):
+    pass
+
+
+class CLIPairwiseEvaluatorConfig(CLIAnswerEvaluatorConfig, PairwiseEvaluatorConfig):
+    pass
 
 
 class CLIConfig(BaseCLIConfig):

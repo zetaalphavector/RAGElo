@@ -223,14 +223,14 @@ class TestPairwiseAnswerEvaluator:
     def test_evaluate_single_game(
         self,
         llm_provider_mock,
-        experiment_with_conversations_and_reasonings,
+        experiment,
         pairwise_answer_eval_config,
     ):
         evaluator = PairwiseAnswerEvaluator.from_config(
             config=pairwise_answer_eval_config,
             llm_provider=llm_provider_mock,
         )
-        query = experiment_with_conversations_and_reasonings["0"]
+        query = experiment["0"]
         result = evaluator.evaluate(query, answer_a=query.answers["agent1"], answer_b=query.answers["agent2"])
         assert isinstance(result, PairwiseGameEvaluatorResult)
         assert isinstance(result.answer, PairwiseEvaluationAnswer)

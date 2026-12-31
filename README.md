@@ -359,7 +359,7 @@ pointwise = get_answer_evaluator(
 The evidence comes from the first of these that exists:
 
 1. The option `evidence_snippets`.
-2. The `evidence` of the criteria in `query.rubric`.
+2. The `evidence` of the criteria in `query.rubric`. It can be a text or the id of a document. An id is replaced with the text of the document.
 3. The text of the retrieved documents.
 
 **Citation quality** measures how well the answer supports its claims with citations:
@@ -410,7 +410,7 @@ print(result.winning_agent)  # The name of the agent, or None for a tie
 ```
 
 
-An `AgentAnswer` has either a `text` or a `conversation`, not both. One agent can have a text and the other a conversation. The prompt changes with the type of the answers.
+An `AgentAnswer` has either a `text` or a `conversation`, not both. One agent can have a text and the other a conversation. The prompt changes with the type of the answers. In your own prompt, use `rendered_text` instead of `text`. It works for both.
 
 The prompt of `chat_pairwise` is written only for conversations. Use it if both agents always have one:
 
@@ -761,7 +761,7 @@ ragelo answer-evaluator pairwise \
   --show-results
 ```
 
-With `--add-reasoning`, the `reasoner` evaluates the documents first, and its results are added to the prompts of the games. The games are saved in the experiment, and the Elo ranker uses them.
+The judge sees the text of the documents. Use `--no-include-raw-documents` to leave it out. With `--add-reasoning`, the `reasoner` evaluates the documents first, and its results are added to the prompts of the games. The games are saved in the experiment, and the Elo ranker uses them.
 
 Domain expert pairwise example:
 ```bash

@@ -16,7 +16,9 @@ class FewShotEvaluator(BaseRetrievalEvaluator[FewShotEvaluatorConfig]):
     user_prompt = string_to_template("""
         Query: {{ query.query }}
         Passage: {{ document.text }}""")
-    few_shot_assistant_answer = string_to_template("""{"reasoning": "{{reasoning}}", "relevance": {{relevance}}}""")
+    few_shot_assistant_answer = string_to_template(
+        """{"reasoning": {{ reasoning | tojson }}, "score": {{ relevance }}}"""
+    )
 
     def __init__(self, config: FewShotEvaluatorConfig, llm_provider: BaseLLMProvider):
         super().__init__(config, llm_provider)
@@ -25,14 +27,10 @@ class FewShotEvaluator(BaseRetrievalEvaluator[FewShotEvaluatorConfig]):
         self.few_shots = config.few_shots
 
     def _build_message(self, query: Query, document: Document) -> LLMInputPrompt:
-        few_shot_messages = self.__build_few_shot_examples()
-        few_shot_messages.append({"role": "user", "content": self.user_prompt.render(query=query, document=document)})
-        if self.system_prompt:
-            return LLMInputPrompt(
-                system_prompt=self.system_prompt.render(query=query, document=document), messages=few_shot_messages
-            )
-
-        return LLMInputPrompt(messages=few_shot_messages)
+        messages = self.__build_few_shot_examples()
+        messages.append({"role": "user", "content": self.user_prompt.render(query=query, document=document)})
+        system_prompt = self.system_prompt.render(query=query, document=document) if self.system_prompt else None
+        return LLMInputPrompt(system_prompt=system_prompt, messages=messages)
 
     def __build_few_shot_examples(self) -> list[dict[str, str]]:
         few_shot_messages: list[dict[str, str]] = []

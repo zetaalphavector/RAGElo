@@ -41,17 +41,6 @@ class InstructorProvider(BaseLLMProvider):
         super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
-        messages: list[dict[str, str]] = []
-        if input.messages:
-            messages = input.messages
-        else:
-            if input.system_prompt:
-                messages.append({"role": "system", "content": input.system_prompt})
-            if input.user_message:
-                messages.append({"role": "user", "content": input.user_message})
-        if not messages:
-            raise ValueError("No input provided")
-
         call_kwargs: dict[str, Any] = {**self.config.model_kwargs}
         if self.config.temperature is not None:
             call_kwargs["temperature"] = self.config.temperature
@@ -60,7 +49,7 @@ class InstructorProvider(BaseLLMProvider):
         try:
             parsed_answer = await self._get_client().create(
                 response_model=response_schema,
-                messages=messages,  # type: ignore
+                messages=input.to_messages(),  # type: ignore
                 max_retries=self.config.max_retries,
                 **call_kwargs,
             )

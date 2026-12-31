@@ -150,7 +150,7 @@ class RDNAMEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     )
     use_multiple_annotators: bool = Field(
         default=False,
-        description="Evaluate every document five times, independently, and average the scores.",
+        description="Ask the judge for the opinions of five people in the same call, and average their scores.",
     )
 
 

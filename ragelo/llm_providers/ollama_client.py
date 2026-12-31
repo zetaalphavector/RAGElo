@@ -25,7 +25,6 @@ class OllamaProvider(BaseLLMProvider):
         super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[BaseModel]) -> LLMResponseType:
-        messages = []
         optional_kwargs = {"temperature": self.config.temperature, "seed": self.config.seed}
         call_kwargs: dict[str, Any] = {
             "model": self.config.model,
@@ -33,23 +32,10 @@ class OllamaProvider(BaseLLMProvider):
             **{k: v for k, v in optional_kwargs.items() if v is not None},
         }
 
-        if input.system_prompt and input.messages:
-            raise ValueError(
-                "If the input to the LLMProvider is a list of messages, you should not provide the system prompt as a "
-                "unique parameter. Please combine both in a single input list"
-            )
-        if input.system_prompt:
-            messages.append({"role": "system", "content": input.system_prompt})
-        if input.user_message:
-            messages.append({"role": "user", "content": input.user_message})
-        if input.messages:
-            messages = input.messages
-        if not messages:
-            raise ValueError("No input provided")
-
         if self.config.reasoning_effort:
             call_kwargs["extra_body"] = {"reasoning_effort": self.config.reasoning_effort}
 
+        messages = input.to_messages()
         call_kwargs["messages"] = messages
         if self.config.json_mode:
             schema = json.dumps(response_schema.model_json_schema(), indent=4)

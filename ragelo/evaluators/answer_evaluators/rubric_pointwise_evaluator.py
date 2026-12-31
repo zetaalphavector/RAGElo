@@ -152,7 +152,7 @@ class RubricPointwiseEvaluator(
         answer_format = result.answer
         if not isinstance(answer_format, RubricPointwiseAnswerFormat):
             return result
-        if not isinstance(evaluable, AgentAnswer) or not evaluable.text:
+        if not isinstance(evaluable, AgentAnswer):
             return result
 
         criteria = list(answer_format.criteria)
@@ -161,7 +161,9 @@ class RubricPointwiseEvaluator(
 
         if self.config.evidence_recall:
             snippets = get_evidence_snippets(query, self.config.evidence_snippets)
-            evidence_recall_result = await evaluate_evidence_recall(self.llm_provider, evaluable.text, snippets)
+            evidence_recall_result = await evaluate_evidence_recall(
+                self.llm_provider, evaluable.final_response, snippets
+            )
             criteria.append(
                 CriterionEvaluationPointwise(
                     criterion=evidence_recall_criterion(self.config.evidence_recall_weight),
@@ -173,7 +175,7 @@ class RubricPointwiseEvaluator(
 
         if self.config.citation_quality:
             citation_quality_result = await evaluate_citation_quality(
-                self.llm_provider, evaluable.text, list(query.retrieved_docs.keys())
+                self.llm_provider, evaluable.final_response, list(query.retrieved_docs.keys())
             )
             criteria.append(
                 CriterionEvaluationPointwise(

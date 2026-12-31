@@ -1,5 +1,6 @@
 import contextlib
 import json
+import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -166,6 +167,15 @@ class MockLLMProvider(BaseLLMProvider):
             # Still record the call (without relying on its return value)
             await self.async_call_mocker(input, response_schema)
             return answer_model_factory(input, response_schema)
+
+
+@pytest.fixture(autouse=True)
+def restore_logger():
+    ragelo_logger = logging.getLogger("ragelo")
+    level, handlers = ragelo_logger.level, ragelo_logger.handlers
+    yield
+    ragelo_logger.setLevel(level)
+    ragelo_logger.handlers = handlers
 
 
 @pytest.fixture

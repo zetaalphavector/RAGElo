@@ -31,6 +31,12 @@ class LLMInputPrompt(BaseModel):
             self.system_prompt = None
         return self
 
+    def to_messages(self) -> list[dict[str, str]]:
+        """Returns the prompt as a list of messages."""
+        system = [{"role": "system", "content": self.system_prompt}] if self.system_prompt else []
+        user = [{"role": "user", "content": self.user_message}] if self.user_message else []
+        return system + (self.messages or user)
+
 
 class LLMUsage(BaseModel):
     """Tokens one LLM call was billed for. `cached_tokens` is the part of `input_tokens` read from a cache."""

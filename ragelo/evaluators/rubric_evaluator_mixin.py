@@ -2,6 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from ragelo.evaluators.answer_evaluators.builtin_criteria import get_evidence_snippets
 from ragelo.generators.rubric_generator import RubricGenerator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import Criterion
@@ -67,7 +68,7 @@ class RubricEvaluatorMixin:
         return []
 
     def _get_scoring_inputs(self, query: Query) -> Any:
-        """Returns the rubric and the built-in criteria."""
+        """Returns the rubric and the inputs of the built-in criteria."""
         builtin_criteria = {
             "evidence_recall",
             "evidence_recall_weight",
@@ -75,7 +76,13 @@ class RubricEvaluatorMixin:
             "citation_quality",
             "citation_quality_weight",
         }
-        return [query.rubric_fingerprint, self.config.model_dump(include=builtin_criteria, exclude_defaults=True)]
+        inputs: list[Any] = [
+            query.rubric_fingerprint,
+            self.config.model_dump(include=builtin_criteria, exclude_defaults=True),
+        ]
+        if getattr(self.config, "evidence_recall", False):
+            inputs.append(get_evidence_snippets(query, getattr(self.config, "evidence_snippets", None)))
+        return inputs
 
     def _rubric_schema(self, query: Query) -> type[BaseModel]:
         """The per-query response schema, one field per criterion, memoized per distinct rubric."""

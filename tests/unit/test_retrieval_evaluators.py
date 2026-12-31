@@ -704,8 +704,8 @@ class TestFewShotEvaluator:
         assistant_answer_2 = json.loads(messages[3]["content"])
         assert assistant_answer_1["reasoning"] == "This is a good document"
         assert assistant_answer_2["reasoning"] == "This is a bad document"
-        assert assistant_answer_1["relevance"] == 2
-        assert assistant_answer_2["relevance"] == 0
+        assert assistant_answer_1["score"] == 2
+        assert assistant_answer_2["score"] == 0
         assert "What is the capital of Brazil?" in messages[-1]["content"]  # Should contain the actual query
 
 

@@ -1,21 +1,39 @@
-import os
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
+from ragelo import Experiment
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, get_llm_provider, split_llm_provider_kwargs
+from ragelo.logger import configure_logging
+from ragelo.types.configurations.cli_configs import CLIConfig, CLIEvaluatorConfig
 
 
-def get_path(data_path: str | None, file_path: str, check_exists: bool = True) -> str:
-    if data_path is None:
-        data_path = "."
-    if file_path.startswith("/"):
-        abs_path = file_path
-    else:
-        abs_path = os.path.abspath(os.path.join(data_path, file_path))
-    if check_exists:
-        assert os.path.exists(abs_path), f"File {abs_path} does not exist"
-    return abs_path
+def open_experiment(config: CLIEvaluatorConfig | CLIConfig, with_answers: bool = True) -> Experiment:
+    """Opens the experiment with the data in the CSV files.
+
+    Raises:
+        FileNotFoundError: If a CSV file does not exist.
+    """
+    configure_logging(level="INFO", rich=config.rich_print)
+    data_dir = Path(config.data_dir).resolve()
+    csv_paths = {
+        "queries_csv_path": data_dir / config.queries_csv_file,
+        "documents_csv_path": data_dir / config.documents_csv_file,
+    }
+    if with_answers:
+        csv_paths["answers_csv_path"] = data_dir / config.answers_csv_file
+    for path in csv_paths.values():
+        if not path.is_file():
+            raise FileNotFoundError(f"There is no file {path}")
+    return Experiment(
+        experiment_name=config.experiment_name,
+        save_path=data_dir / config.output_file if config.output_file else None,
+        show_results=config.show_results,
+        clear_evaluations=config.force,
+        rich_print=config.rich_print,
+        **{name: str(path) for name, path in csv_paths.items()},  # type: ignore[arg-type]
+    )
 
 
 def config_kwargs(config_class: type[BaseModel], cli_kwargs: dict[str, Any]) -> dict[str, Any]:

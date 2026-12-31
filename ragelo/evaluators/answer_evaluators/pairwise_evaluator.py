@@ -37,7 +37,7 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {%- elif annotation or reasoning %}
         For each cited document, you will be provided with its relevance evaluation.
         {%- endif %}
-        {%- if not reasoning %}
+        {%- if annotation %}
         Each document is scored in a scale of 0 to 2, where:
             - 0: the document is not relevant to the query
             - 1: the document is somewhat relevant to the query
@@ -78,12 +78,12 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {%- if doc and (annotation or reasoning) and evaluation %}
             Document ID: [{{ d.did }}]
             Content: {{ d.text }}
-            Relevance: {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
+            Relevance:  {% if annotation %}{{ evaluation.score }}{% endif %}{% if annotation and reasoning %} - {% endif %}{% if reasoning %}{{ evaluation.reasoning }}{% endif %} 
         ------------------
         {%- elif doc %}
             [{{ d.did }}]: {{ d.text }}
         {%- elif (annotation or reasoning) and evaluation %}
-            [{{d.did }}] {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
+            [{{d.did }}]  {% if annotation %}{{ evaluation.score }}{% endif %}{% if annotation and reasoning %} - {% endif %}{% if reasoning %}{{ evaluation.reasoning }}{% endif %} 
         {% endif -%}
         {% endfor %}
         {% endif -%}

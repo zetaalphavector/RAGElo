@@ -1,3 +1,4 @@
+import shutil
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ from typer.testing import CliRunner
 
 from ragelo.cli.cli import app
 from ragelo.llm_providers.base_llm_provider import LLMProviderFactory
+from ragelo.types.answer_formats import PairwiseEvaluationAnswer
 from ragelo.types.types import LLMProviderTypes
 
 runner = CliRunner()
@@ -384,3 +386,33 @@ def test_describe_evaluators():
 
     assert result.exit_code == 0
     assert 'get_answer_evaluator("rubric_pointwise")' in result.stdout
+
+
+@pytest.mark.parametrize("command", [["pairwise"], ["expert-pairwise", "--expert-in", "Geography"]])
+@pytest.mark.parametrize("options", [[], ["--no-include-raw-documents"], ["--add-reasoning", "--n-threads", "3"]])
+def test_the_pairwise_commands_follow_their_options(
+    mock_llm_provider_factory, monkeypatch, tmp_path, command, options
+):
+    calls = []
+    provider_class = LLMProviderFactory.registry["openai"]
+    call = provider_class.call_async
+
+    async def record(self, input, response_schema=None):
+        calls.append((input.user_message, response_schema))
+        return await call(self, input, response_schema)
+
+    monkeypatch.setattr(provider_class, "call_async", record)
+    shutil.copytree("tests/data", tmp_path / "data")
+    arguments = ["answer-evaluator", *command, "--data-dir", str(tmp_path / "data"), "--output-file", "out.json"]
+
+    result = runner.invoke(app, [*arguments, *options], env={"OPENAI_API_KEY": "key"})
+
+    assert result.exit_code == 0, result.output
+    games = [message for message, schema in calls if issubclass(schema, PairwiseEvaluationAnswer)]
+    has_documents = "--no-include-raw-documents" not in options
+
+    assert len(games) == 4 and len(calls) == (8 if "--add-reasoning" in options else 4)
+    assert all(
+        ("is the capital of" in game.partition("[Reference Documents]")[2].partition("[The Start")[0]) is has_documents
+        for game in games
+    )
