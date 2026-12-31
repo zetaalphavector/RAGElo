@@ -18,11 +18,13 @@ try:
         Answer,
         AsyncTypeSafeClient,
         Choice,
+        ChoiceAnswer,
         Noul,
         NoulAnswer,
         Question,
         RetryPolicy,
         Score,
+        ScoreAnswer,
         TypeSafeError,
     )
 
@@ -80,6 +82,8 @@ class TypeSafeProvider(JevProvider):
         """TypeSafe calls a yes/no question a noul, and keys the probabilities of a score by integer level."""
         if isinstance(answer, NoulAnswer):
             return JevAnswer(type="boolean", probability=answer.noul)
+        if not isinstance(answer, (ChoiceAnswer, ScoreAnswer)):
+            raise TypeError(f"TypeSafe returned an answer of an unknown type: {answer.type}")
         return JevAnswer(
             type=answer.type,
             score=getattr(answer, "score", None),
