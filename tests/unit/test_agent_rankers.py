@@ -154,6 +154,8 @@ class TestEloRanker:
 
     def test_add_agent_without_games_no_opponents(self, elo_ranker, empty_experiment):
         judge = Judge()
+        empty_experiment.add_query("What is the capital of Brazil?", "q0")
+        empty_experiment.add_agent_answer("Brasília.", "new_agent", "q0")
 
         result = elo_ranker.add_agent_without_games(
             empty_experiment, "new_agent", get_answer_evaluator("pairwise", judge)

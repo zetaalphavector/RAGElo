@@ -112,6 +112,16 @@ def test_a_result_shows_its_score_or_its_fields():
     class Tone(EvaluationAnswer):
         tone: str
 
+    class Checked(EvaluationAnswer):
+        agent: str
+        query: str
+
+    row = AnswerEvaluatorResult(
+        qid="q0", agent="alpha", evaluator_name="custom_prompt", answer=Checked(agent="polite", query="clear")
+    ).flatten()
+    assert (row["agent"], row["answer_agent"], row["answer_query"]) == ("alpha", "polite", "clear")
+    assert "query" not in row
+
     custom = AnswerEvaluatorResult(qid="q0", agent="alpha", evaluator_name="custom_prompt", answer=Tone(tone="polite"))
     assert custom.score is None
     assert '"tone": "polite"' in custom.strigify_answer()

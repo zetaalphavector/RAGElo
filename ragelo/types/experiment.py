@@ -184,10 +184,11 @@ class Experiment:
             query_id = query_obj.qid
         stored = self.queries.get(query_id)
         if stored is not None and not force:
-            if stored.query != query_obj.query:
+            if differences := stored._find_differences(query_obj):
                 logger.warning(
-                    f"There is already a query {query_id} with a different text. The new text is ignored. "
-                    "Use force=True to replace the old query. This also removes its documents, answers and evaluations."
+                    f"There is already a query {query_id} with different values. The new values are ignored: "
+                    f"{', '.join(differences)}. Use force=True to replace the old query. This also removes its "
+                    "documents, answers and evaluations."
                 )
             return query_id
         if stored is not None:
@@ -413,6 +414,8 @@ class Experiment:
             exist_ok (bool): Whether to skip the warning about an evaluation that is already there.
         """
         if isinstance(evaluation, EloTournamentResult):
+            if should_save:
+                self.__save_unsaved_results(self)
             self.elo_tournaments.append(evaluation)
             added = True
         elif eval_tuple is None:
@@ -832,16 +835,25 @@ class Experiment:
                 query._unsaved_results.pop(0)
 
     def __remove_replaced_results(self, queries: Iterable[Query]) -> None:
-        """Removes the results of replaced documents, answers and games from the results file."""
+        """Removes the results of replaced documents, answers and games from the results file.
+
+        The Elo tournaments are removed too if a game was replaced.
+        """
         replaced = {query.qid: query._replaced_ids for query in queries if query._replaced_ids}
         if not replaced:
             return
+        fields = {field for ids in replaced.values() for field, _ in ids}
+        are_tournaments_outdated = not fields.isdisjoint({"qid", "game_id"})
+        if are_tournaments_outdated:
+            self.elo_tournaments = []
 
         def is_replaced(line: str) -> bool:
             try:
                 result = json.loads(line)
             except json.JSONDecodeError:
                 return False
+            if result.get("evaluator_name") == "EloTournament":
+                return are_tournaments_outdated
             return any(result.get(field) == value for field, value in replaced.get(result.get("qid"), ()))
 
         if self.save_on_disk and self.evaluations_cache_path:

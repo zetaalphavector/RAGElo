@@ -180,6 +180,16 @@ class Query(BaseModel):
                     self.__discard_results("game_id", game.game_id)
         return True
 
+    def _find_differences(self, other: Self) -> list[str]:
+        differences = [
+            name
+            for name in ("query", "metadata", "reference_answer", "rubric")
+            if getattr(other, name) and getattr(other, name) != getattr(self, name)
+        ]
+        return differences + [
+            name for name in ("retrieved_docs", "answers") if getattr(other, name).keys() - getattr(self, name).keys()
+        ]
+
     def __discard_results(self, field: str, value: str) -> None:
         """Marks the results of a replaced document, answer or game.
 

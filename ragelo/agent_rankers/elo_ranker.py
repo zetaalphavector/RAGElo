@@ -61,6 +61,10 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         self.__reset()
         for _, agent_a, agent_b, winner in self.evaluations:
             self.__count_game(agent_a, agent_b, winner)
+        if missing := {agent for query in experiment for agent in query.answers} - self.games_played.keys():
+            logger.warning(
+                f"The ranking does not include agents without evaluated games: {', '.join(sorted(missing))}"
+            )
 
         games = sorted(self.evaluations)
         generator = random.Random(self.config.seed)
@@ -245,13 +249,12 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if not answer_evaluator.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
 
+        existing_agents = {agent for query in experiment for agent in query.answers}
+        if new_agent not in existing_agents and agent_callable is None:
+            raise ValueError(f"The experiment has no answers from agent {new_agent}. Add them, or use agent_callable.")
+        existing_agents.discard(new_agent)
         if new_agent not in self.agents_scores:
             self.add_new_agent(new_agent)
-
-        existing_agents: set[str] = set()
-        for q in experiment:
-            existing_agents.update(q.answers.keys())
-        existing_agents.discard(new_agent)
 
         if len(existing_agents) == 0:
             logger.info("No existing agents found. Returning initial score for the new agent.")

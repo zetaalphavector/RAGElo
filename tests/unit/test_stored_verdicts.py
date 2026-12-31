@@ -4,7 +4,7 @@ from typing import get_origin
 import pytest
 from pydantic import BaseModel, ValidationError
 
-from ragelo import Experiment, get_answer_evaluator, get_retrieval_evaluator
+from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.evaluators.base_evaluator import BaseEvaluator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import (
@@ -302,6 +302,31 @@ def test_the_evaluations_of_a_replaced_item_are_gone_after_a_reload(experiment_c
     for name in ("reasoner", "custom_prompt", "pairwise"):
         make_evaluator(name, Judge("third")).evaluate_experiment(reopened)
     assert Experiment(**experiment_config).get_results() == reopened.get_results()
+
+
+@pytest.mark.parametrize("save_on_disk", [True, False])
+def test_a_tournament_is_removed_with_the_answers_that_it_ranked(experiment_config, save_on_disk):
+    experiment = Experiment(**{**experiment_config, "save_on_disk": save_on_disk})
+    evaluator, ranker = make_evaluator("pairwise", Judge("first")), get_agent_ranker("elo")
+    evaluator.evaluate_experiment(experiment)
+    ranker.run(experiment)
+
+    replace_document(experiment)
+    assert len(experiment.elo_tournaments) == 1
+    replace_answer(experiment)
+    assert experiment.elo_tournaments == []
+    if save_on_disk:
+        assert Experiment(**experiment_config).elo_tournaments == []
+
+    ranker.run(experiment)
+    answer = AgentAnswer(qid="0", agent="agent1", text="Another answer.")
+    experiment["0"].add_agent_answer(answer, force=True)
+    evaluator.evaluate_all_evaluables(experiment["0"])
+    latest = ranker.run(experiment)
+    experiment.save()
+    assert experiment.elo_tournaments == [latest]
+    if save_on_disk:
+        assert Experiment(**experiment_config).elo_tournaments == [latest]
 
 
 def test_a_new_evaluation_survives_the_save_after_a_replacement(experiment_config):

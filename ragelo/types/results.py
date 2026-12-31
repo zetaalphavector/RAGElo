@@ -86,15 +86,17 @@ class EvaluatorResult(BaseModel):
     def flatten(self) -> dict[str, Any]:
         """Returns the result as one row of a table.
 
-        The row contains the fields of the answer, except lists and dictionaries.
+        The row contains the fields of the answer, except lists and dictionaries. If a field has the name of another
+        column, such as `agent`, its column is `answer_agent`.
         """
         columns = ("qid", "evaluator_name", "did", "agent", "agent_a", "agent_b", "winning_agent", "exception")
         answer = self.answer.model_dump(exclude={"answer_format"}, exclude_none=True) if self.answer else {}
-        fields = {"score": self.score, **answer}
-        return {
-            **{name: getattr(self, name, None) for name in columns},
-            **{name: value for name, value in fields.items() if not isinstance(value, (dict, list))},
+        fields = {
+            f"answer_{name}" if name in (*columns, "query") else name: value
+            for name, value in {"score": self.score, **answer}.items()
+            if not isinstance(value, (dict, list))
         }
+        return {**{name: getattr(self, name, None) for name in columns}, **fields}
 
     @property
     def score(self) -> float | int | None:

@@ -8,6 +8,7 @@ from ragelo import (
     get_retrieval_evaluator,
     get_rubric_generator,
 )
+from ragelo.types.answer_formats import Criterion
 from ragelo.types.configurations import (
     CustomPromptEvaluatorConfig,
     EloAgentRankerConfig,
@@ -15,6 +16,8 @@ from ragelo.types.configurations import (
     PairwiseEvaluatorConfig,
     RubricGeneratorConfig,
 )
+from ragelo.types.evaluables import AgentAnswer
+from ragelo.types.query import Query
 from ragelo.utils import warn_once
 
 
@@ -49,6 +52,36 @@ def test_a_known_query_with_a_new_text_warns(one_agent, caplog):
     one_agent.add_query("What is the capital of France?", "q0")
     assert "force=True" in caplog.text
     assert one_agent["q0"].query == "What is the capital of Brazil?"
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {"metadata": {"year": 2026}},
+        {"reference_answer": "Brasília."},
+        {"rubric": [Criterion(criterion_name="year", short_question="Does it mention the year?")]},
+        {"answers": {"agent2": AgentAnswer(qid="q0", agent="agent2", text="Brasília.")}},
+    ],
+)
+def test_the_ignored_fields_of_a_known_query_are_named(one_agent, caplog, field):
+    one_agent.add_query(Query(qid="q0", query="What is the capital of Brazil?", **field))
+    [name] = field
+    assert f": {name}." in caplog.text
+
+
+def test_agents_without_evaluated_games_are_named(one_agent, llm_provider_mock, caplog):
+    one_agent.add_agent_answer("Rio.", "agent2", "q0")
+    get_answer_evaluator("pairwise", llm_provider_mock).evaluate_experiment(one_agent)
+    one_agent.add_agent_answer("Salvador.", "agent3", "q0")
+    get_agent_ranker("elo").run(one_agent)
+    assert "without evaluated games: agent3" in caplog.text
+
+
+def test_an_unknown_agent_cannot_be_ranked(one_agent, llm_provider_mock):
+    ranker = get_agent_ranker("elo")
+    with pytest.raises(ValueError, match="agent_1"):
+        ranker.add_agent_without_games(one_agent, "agent_1", get_answer_evaluator("pairwise", llm_provider_mock))
+    assert ranker.get_ranked_agents() == []
 
 
 def test_only_a_changed_query_in_a_csv_file_warns(tmp_path, caplog):
