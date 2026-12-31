@@ -3,7 +3,7 @@ import csv
 import logging
 import threading
 import warnings
-from collections.abc import Callable, Collection, Coroutine, Iterator, Sequence
+from collections.abc import Callable, Collection, Coroutine, Sequence
 from functools import lru_cache
 from textwrap import dedent
 from typing import Any
@@ -27,12 +27,16 @@ def call_async_fn(fn: Callable[..., Coroutine[Any, Any, Any]], *args: Any, **kwa
             f"{fn.__qualname__} was called through its synchronous wrapper from code that RAGElo is already "
             "running asynchronously, which would wait on itself forever. Await the async method instead."
         )
-    return asyncio.run_coroutine_threadsafe(fn(*args, **kwargs), RAGELO_LOOP).result()
+    future = asyncio.run_coroutine_threadsafe(fn(*args, **kwargs), RAGELO_LOOP)
+    try:
+        return future.result()
+    finally:
+        future.cancel()
 
 
 def read_csv(
     file_path: str, optional: Collection[str] = (), **columns: str | Sequence[str]
-) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Reads the values and the metadata of each row.
 
     Args:
@@ -42,9 +46,12 @@ def read_csv(
             Every other column is metadata.
 
     Raises:
-        ValueError: If a column is missing.
+        ValueError: If a column is missing, if a row has more cells than the header, or if the id of a document or the
+            name of an agent is empty.
     """
-    with open(file_path, encoding="utf-8-sig") as f:
+    csv.field_size_limit(2**31 - 1)
+    result = []
+    with open(file_path, encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         header = reader.fieldnames or []
         found = {}
@@ -57,7 +64,16 @@ def read_csv(
                 )
         for row in reader:
             values = {key: None if name is None else (row[name] or "").strip() for key, name in found.items()}
-            yield values, {name: value for name, value in row.items() if name not in found.values()}
+            if None in row:
+                raise ValueError(
+                    f"Line {reader.line_num} of {file_path} has more cells than the header. A text with a comma needs "
+                    "quotes around it."
+                )
+            for key in ("did", "agent"):
+                if values.get(key) == "" and key not in optional:
+                    raise ValueError(f"Line {reader.line_num} of {file_path} has no value for {found[key]}.")
+            result.append((values, {name: value for name, value in row.items() if name not in found.values()}))
+    return result
 
 
 def get_pbar(

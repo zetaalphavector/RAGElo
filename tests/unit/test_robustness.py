@@ -1,0 +1,159 @@
+import asyncio
+import os
+import signal
+import threading
+import time
+
+import pytest
+
+from ragelo import Criterion, Experiment, get_answer_evaluator, get_retrieval_evaluator
+from ragelo.types.answer_formats import RubricSchema
+from ragelo.types.formats import LLMResponseType
+
+
+def build(n_queries=1, **options):
+    experiment = Experiment("robust", save_on_disk=False, **options)
+    for i in range(n_queries):
+        experiment.add_query(f"question {i}", query_id=f"q{i}")
+        experiment.add_retrieved_doc("text", f"q{i}", "d", agent="a")
+        for agent in ("a", "b"):
+            experiment.add_agent_answer(f"answer of {agent}", agent, f"q{i}")
+    return experiment
+
+
+def test_ctrl_c_stops_the_calls(llm_provider_mock):
+    experiment = build(20)
+    calls = []
+
+    async def answer(prompt, schema):
+        calls.append(prompt)
+        await asyncio.sleep(0.1)
+        return LLMResponseType(raw_answer="", parsed_answer=schema(reasoning="", score=1))
+
+    llm_provider_mock.async_call_mocker.side_effect = answer
+    evaluator = get_retrieval_evaluator("reasoner", llm_provider_mock, n_threads=2)
+    old_handler = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        threading.Timer(0.15, os.kill, (os.getpid(), signal.SIGINT)).start()
+        with pytest.raises(KeyboardInterrupt):
+            evaluator.evaluate_experiment(experiment)
+    finally:
+        signal.signal(signal.SIGINT, old_handler)
+
+    time.sleep(0.3)
+    assert len(calls) < 10
+
+
+def test_the_printed_texts_can_contain_square_brackets(llm_provider_mock, capsys):
+    text = "see [/doc_1] and [bold]"
+    llm_provider_mock.async_call_mocker.side_effect = lambda prompt, schema: LLMResponseType(
+        raw_answer="", parsed_answer=schema(reasoning=text, score=1)
+    )
+    experiment = build(show_results=True)
+
+    evaluator = get_retrieval_evaluator("reasoner", llm_provider_mock, show_results=True)
+    assert evaluator.evaluate_experiment(experiment) == []
+
+    assert text in " ".join(capsys.readouterr().out.split())
+
+
+def test_two_evaluators_use_the_same_generated_rubric(llm_provider_mock):
+    names = iter("abcdefghijkl")
+
+    async def answer(prompt, schema):
+        await asyncio.sleep(0.01)
+        if issubclass(schema, RubricSchema):
+            criterion = {"criterion_name": next(names), "short_question": "?"}
+            return LLMResponseType(raw_answer="", parsed_answer=schema.model_validate({"criteria": [criterion]}))
+        value = {"reasoning": "", "fulfillment": True, "score": 1}
+        fields = {
+            name: "" if name == "reasoning" else True if field.annotation is bool else value
+            for name, field in schema.model_fields.items()
+        }
+        return LLMResponseType(raw_answer="", parsed_answer=schema.model_validate(fields))
+
+    llm_provider_mock.async_call_mocker.side_effect = answer
+    experiment = build(6)
+    evaluators = [
+        get_answer_evaluator("rubric_pointwise", llm_provider_mock, n_threads=1),
+        get_retrieval_evaluator("rubric_coverage", llm_provider_mock, n_threads=4),
+    ]
+
+    async def evaluate():
+        return await asyncio.gather(*(evaluator.evaluate_experiment_async(experiment) for evaluator in evaluators))
+
+    assert asyncio.run(evaluate()) == [[], []]
+    for query in experiment:
+        for evaluable in (query.retrieved_docs["d"], *query.answers.values()):
+            [evaluation] = evaluable.evaluations.values()
+            assert [item.criterion for item in evaluation.answer.criteria] == query.rubric
+
+
+def test_criteria_with_the_same_name_are_refused(llm_provider_mock):
+    experiment = build()
+    experiment["q0"].rubric = [Criterion(criterion_name=name, short_question="?") for name in ("is it", "is-it")]
+    evaluator = get_answer_evaluator("rubric_pointwise", llm_provider_mock)
+
+    with pytest.raises(ValueError, match="is_it"):
+        evaluator.evaluate_experiment(experiment)
+
+
+@pytest.mark.parametrize("name", ["rubric_coverage", "rubric_pointwise"])
+def test_a_single_evaluation_uses_the_rubrics_of_the_evaluator(llm_provider_mock, name):
+    def answer(prompt, schema):
+        fields = {"c_reasoning": True} if name == "rubric_coverage" else {"c_reasoning": {"fulfillment": True}}
+        fields = {"reasoning": "", **fields} if name == "rubric_coverage" else fields
+        if name == "rubric_pointwise":
+            fields["c_reasoning"]["reasoning"] = ""
+        return LLMResponseType(raw_answer="", parsed_answer=schema.model_validate(fields))
+
+    llm_provider_mock.async_call_mocker.side_effect = answer
+    query = build()["q0"]
+    rubrics = {"q0": [Criterion(criterion_name="reasoning", short_question="Is the reasoning good?")]}
+    get = get_retrieval_evaluator if name == "rubric_coverage" else get_answer_evaluator
+    evaluator = get(name, llm_provider_mock, rubrics=rubrics)
+
+    evaluable = query.retrieved_docs["d"] if name == "rubric_coverage" else query.answers["a"]
+    result = evaluator.evaluate(query, evaluable)
+
+    assert [item.fulfillment for item in result.answer.criteria] == [True]
+
+
+@pytest.mark.parametrize(
+    "row, message", [("q0,x,one, two", "Line 2 .* more cells"), ("q0,,text", "Line 2 .* no value for did")]
+)
+def test_broken_rows_of_a_csv_file_are_refused(tmp_path, row, message):
+    experiment = build()
+    path = tmp_path / "documents.csv"
+    path.write_text(f"qid,did,document\n{row}\nq0,z,text\n")
+
+    with pytest.raises(ValueError, match=message):
+        experiment.add_documents_from_csv(str(path))
+
+    assert list(experiment["q0"].retrieved_docs) == ["d"]
+
+
+def test_a_csv_cell_can_be_long(tmp_path):
+    experiment = build()
+    path = tmp_path / "documents.csv"
+    path.write_text("qid,did,document\nq0,long," + "x" * 200_000 + "\n")
+
+    experiment.add_documents_from_csv(str(path))
+
+    assert len(experiment["q0"].retrieved_docs["long"].text) == 200_000
+
+
+def test_trec_files_are_complete_or_refused(tmp_path):
+    experiment = build()
+    experiment.add_retrieved_doc("text", "q0", "d", agent="org/a model")
+
+    experiment.get_runs(output_path=tmp_path / "new" / "runs")
+    experiment.get_run_files(output_dir=tmp_path / "files")
+
+    assert (tmp_path / "new" / "runs" / "org%2Fa model.run").read_text() == "q0 Q0 d 1 1.0 org/a_model\n"
+    assert (tmp_path / "files" / "org%2Fa model.json").exists()
+    with pytest.raises(ValueError, match="csv"):
+        experiment.get_runs(output_path=tmp_path / "runs", output_format="csv")
+    experiment.add_retrieved_doc("text", "q0", "with space", agent="a")
+    with pytest.raises(ValueError, match="with space"):
+        experiment.get_runs(output_path=tmp_path / "runs")

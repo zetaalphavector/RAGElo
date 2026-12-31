@@ -236,7 +236,7 @@ class Criterion(BaseModel):
     @classmethod
     def normalize_criterion_name(cls, name: str) -> str:
         normalized = re.sub(r"\W+", "_", name.strip()).strip("_")
-        if normalized and normalized[0].isdigit():
+        if normalized and (normalized[0].isdigit() or normalized == "reasoning"):
             normalized = f"c_{normalized}"
         if not normalized:
             raise ValueError(f"criterion_name {name!r} has no alphanumeric characters to build an identifier from")
@@ -494,6 +494,15 @@ class RubricPointwiseAnswerFormat(EvaluationAnswer):
         """The score and the reasoning of each criterion, one per line."""
         return "\n".join(
             f"{c.criterion.criterion_name} ({float(c.fulfillment):g}): {c.reasoning}" for c in self.criteria
+        )
+
+
+def check_criterion_names(criteria: list[Criterion]) -> None:
+    """Raises a ValueError if two criteria have the same name."""
+    names = [criterion.criterion_name for criterion in criteria]
+    if repeated := {name for name in names if names.count(name) > 1}:
+        raise ValueError(
+            f"Several criteria of the rubric are named {', '.join(sorted(repeated))}. Use different names."
         )
 
 

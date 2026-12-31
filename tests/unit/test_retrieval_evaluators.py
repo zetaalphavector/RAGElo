@@ -580,22 +580,29 @@ class TestRubricCoverageEvaluator:
             for document in query.retrieved_docs.values():
                 assert document.evaluations["rubric_coverage"].answer.score == 2
 
-    def test_evaluate_experiment_fails_loud_when_the_rubric_source_is_missing(self, llm_provider_mock, experiment):
-        llm_provider_mock.async_call_mocker.side_effect = lambda input, schema: LLMResponseType(
-            raw_answer="rubric", parsed_answer=RubricSchema(criteria=self._rubric())
-        )
-        experiment["0"].reference_answer = "Brasilia, since 1960."
+    def test_a_query_without_a_rubric_does_not_stop_the_others(self, llm_provider_mock, experiment):
+        def generate_then_evaluate(prompt, schema):
+            if issubclass(schema, RubricSchema):
+                return LLMResponseType(raw_answer="rubric", parsed_answer=RubricSchema(criteria=self._rubric()))
+            answer = schema(reasoning="Addresses both.", **dict.fromkeys(_schema_flags(schema), True))
+            return LLMResponseType(raw_answer="{}", parsed_answer=answer)
+
+        llm_provider_mock.async_call_mocker.side_effect = generate_then_evaluate
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography", rubric_source="reference_answer"),
             llm_provider=llm_provider_mock,
         )
 
-        with pytest.raises(RuntimeError, match="1 queries have no rubric") as caught:
+        with pytest.raises(RuntimeError, match="2 queries have no rubric") as caught:
             evaluator.evaluate_experiment(experiment)
         assert caught.value.__cause__ is not None
 
-        assert experiment["0"].rubric, "the query with a reference answer must keep its generated rubric"
-        assert not experiment["1"].rubric
+        experiment["0"].reference_answer = "Brasilia, since 1960."
+        with pytest.warns(UserWarning, match="1 queries have no rubric"):
+            evaluator.evaluate_experiment(experiment)
+        evaluated = {query.qid: [len(d.evaluations) for d in query.retrieved_docs.values()] for query in experiment}
+        assert set(evaluated["0"]) == {1}
+        assert set(evaluated["1"]) == {0}
 
     def test_editing_the_rubric_invalidates_that_querys_cached_judgements(self, llm_provider_mock, experiment):
         query = experiment["0"]

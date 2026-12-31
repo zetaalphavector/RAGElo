@@ -13,7 +13,7 @@ from pydantic import Field, create_model
 from pydantic.json_schema import SkipJsonSchema
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, get_llm_provider, split_llm_provider_kwargs
-from ragelo.types.answer_formats import Criterion, RubricSchema
+from ragelo.types.answer_formats import Criterion, RubricSchema, check_criterion_names
 from ragelo.types.configurations import RubricGeneratorConfig
 from ragelo.types.evaluables import ChatMessage
 from ragelo.types.formats import LLMInputPrompt
@@ -108,6 +108,7 @@ class RubricGenerator:
         rubric = llm_response.parsed_answer
         if not isinstance(rubric, RubricSchema):
             raise TypeError(f"Expected a RubricSchema for query {query.qid}, got {type(rubric)}")
+        check_criterion_names(rubric.criteria)
         return [Criterion(**criterion.model_dump()) for criterion in rubric.criteria]
 
     def generate_experiment(
@@ -151,7 +152,9 @@ class RubricGenerator:
         async def generate_one(query: Query) -> None:
             async with semaphore:
                 try:
-                    query.rubric = await self.generate_async(query, conversation_contexts.get(query.qid))
+                    if force or not query.rubric:
+                        rubric = await self.generate_async(query, conversation_contexts.get(query.qid))
+                        query.rubric = rubric if force else query.rubric or rubric
                 except Exception as e:  # noqa: BLE001 - collected and re-raised as one RuntimeError
                     logger.warning(f"Failed to generate a rubric for query {query.qid}: {e}")
                     failures.append((query.qid, e))

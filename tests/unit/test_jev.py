@@ -487,6 +487,19 @@ class TestJevBatching:
             probabilities = sorted(float(state.split("p=")[1][:3]) for state in request["state"].values())
             assert probabilities in ([0.8, 0.9], [0.1, 0.2])
 
+    def test_a_cancelled_evaluation_does_not_block_the_others(self):
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider([], batch_wait=0.05))
+        query = self.query("q", [0.9, 0.1, 0.5])
+
+        async def cancel_the_first() -> list[Any]:
+            documents = query.retrieved_docs.values()
+            tasks = [asyncio.ensure_future(evaluator.evaluate_async(query, document)) for document in documents]
+            await asyncio.sleep(0.01)
+            tasks[0].cancel()
+            return await asyncio.wait_for(asyncio.gather(*tasks[1:]), timeout=2)
+
+        assert [result.answer.score for result in call_async_fn(cancel_the_first)] == [0.2, 1.0]
+
     def test_a_batch_size_of_one_asks_every_document_alone(self):
         requests: list[dict[str, Any]] = []
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_threads=3)

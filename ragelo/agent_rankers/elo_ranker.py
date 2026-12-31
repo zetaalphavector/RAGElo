@@ -399,7 +399,7 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             low, high = self._wilson_ci(observed_success_sum, observed_games, 1.96)
             return (high - low) <= target_ci_width
 
-        pbar = get_pbar(len(valid_games), self.config.rich_print, desc=f"Playing games for {new_agent}")
+        pbar = get_pbar(len(valid_games), self.config.rich_print, desc="Playing games")
 
         for batch_start in range(0, len(valid_games), batch_size):
             batch = valid_games[batch_start : batch_start + batch_size]

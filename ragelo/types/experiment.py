@@ -4,12 +4,14 @@ import asyncio
 import csv
 import json
 import logging
+import re
 import warnings
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from statistics import fmean
 from typing import TYPE_CHECKING, Any, Literal, Self
+from urllib.parse import quote
 
 from ragelo.measures import (
     UNADDRESSED_DOC_PREFIX,
@@ -625,24 +627,41 @@ class Experiment:
 
         evaluator_name = retrieval_evaluator_name or find_labeler(self, "relevance")
         qrels = {qid: query.get_qrels(relevance_threshold, evaluator_name) for qid, query in self.queries.items()}
-        if output_path:
-            with open(output_path, "w", encoding="utf-8") as f:
-                if output_format.lower() == "trec":
-                    for qid, qrel in qrels.items():
-                        f.writelines(f"{qid} Q0 {did} {rel}\n" for did, rel in qrel.items())
-                elif output_format.lower() == "json":
-                    json.dump(qrels, f)
-                else:
-                    raise ValueError(
-                        f"Invalid output format for QRELS: {output_format}Valid options are 'trec' and 'json'"
-                    )
+        if output_path and self.__is_trec(output_format):
+            self.__write_trec(
+                Path(output_path), ((qid, "Q0", did, rel) for qid, qrel in qrels.items() for did, rel in qrel.items())
+            )
+        elif output_path:
+            Path(output_path).write_text(json.dumps(qrels), encoding="utf-8")
         return qrels
+
+    @staticmethod
+    def __is_trec(output_format: str) -> bool:
+        if output_format.lower() not in {"trec", "json"}:
+            raise ValueError(f'Unknown output_format "{output_format}". Use "trec" or "json".')
+        return output_format.lower() == "trec"
+
+    @staticmethod
+    def __write_trec(path: Path, rows: Iterable[tuple[object, ...]]) -> None:
+        lines = []
+        for row in rows:
+            values = [str(value) for value in row]
+            if broken := next((value for value in values if len(value.split()) != 1), None):
+                raise ValueError(
+                    f'"{broken}" contains a space, and a TREC file cannot store it. Use the "json" format.'
+                )
+            lines.append(" ".join(values) + "\n")
+        path.write_text("".join(lines), encoding="utf-8")
+
+    @staticmethod
+    def __get_file_name(agent: str) -> str:
+        return re.sub(r'[\\/:*?"<>|]', lambda match: quote(match[0], safe=""), agent)
 
     def get_runs(
         self,
         agents: list[str] | None = None,
         output_path: str | Path | None = None,
-        output_format: str = "trec",
+        output_format: Literal["trec", "json"] = "trec",
     ) -> dict[str, dict[str, dict[str, float]]]:
         """Returns the documents retrieved by each agent.
 
@@ -661,21 +680,20 @@ class Experiment:
             runs = query.get_runs(agents)
             for agent, run in runs.items():
                 runs_by_agent[agent].update(run)
-        if output_path:
-            if isinstance(output_path, str):
-                output_path = Path(output_path)
-            if output_format.lower() == "trec":
-                if not output_path.is_dir():
-                    output_path.mkdir(exist_ok=True)
-                for agent, run in runs_by_agent.items():
-                    with (output_path / f"{agent}.run").open("w", encoding="utf-8") as f:
-                        for qid, docs in run.items():
-                            sorted_scores = sorted(docs.items(), key=lambda x: x[1], reverse=True)
-                            for idx, (did, score) in enumerate(sorted_scores):
-                                f.write(f"{qid} Q0 {did} {idx + 1} {score} {agent}\n")
-            elif output_format.lower() == "json":
-                with output_path.open("w", encoding="utf-8") as f:
-                    json.dump(runs_by_agent, f)
+        if output_path and self.__is_trec(output_format):
+            output_path = Path(output_path)
+            output_path.mkdir(parents=True, exist_ok=True)
+            for agent, run in runs_by_agent.items():
+                rows = (
+                    (qid, "Q0", did, rank, score, "_".join(agent.split()))
+                    for qid, docs in run.items()
+                    for rank, (did, score) in enumerate(
+                        sorted(docs.items(), key=lambda x: x[1], reverse=True), start=1
+                    )
+                )
+                self.__write_trec(output_path / f"{self.__get_file_name(agent)}.run", rows)
+        elif output_path:
+            Path(output_path).write_text(json.dumps(runs_by_agent), encoding="utf-8")
 
         return runs_by_agent
 
@@ -742,7 +760,7 @@ class Experiment:
             output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
             for agent, run_file in run_files.items():
-                (output_dir / f"{agent}.json").write_text(
+                (output_dir / f"{self.__get_file_name(agent)}.json").write_text(
                     run_file.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
                 )
             logger.info(f"Wrote {len(run_files)} run files to {output_dir}")

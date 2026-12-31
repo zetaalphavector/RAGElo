@@ -1,3 +1,4 @@
+import warnings
 from typing import Any
 
 from pydantic import BaseModel
@@ -5,9 +6,9 @@ from pydantic import BaseModel
 from ragelo.evaluators.answer_evaluators.builtin_criteria import get_evidence_snippets
 from ragelo.generators.rubric_generator import RubricGenerator
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
-from ragelo.types.answer_formats import Criterion
+from ragelo.types.answer_formats import Criterion, check_criterion_names
 from ragelo.types.configurations import RubricConfigMixin, RubricGeneratorConfig
-from ragelo.types.evaluables import ChatMessage
+from ragelo.types.evaluables import ChatMessage, Evaluable
 from ragelo.types.experiment import Experiment
 from ragelo.types.query import Query
 
@@ -17,6 +18,7 @@ class RubricEvaluatorMixin:
 
     config: RubricConfigMixin
     llm_provider: BaseLLMProvider
+    name: str
     rubric_evidence: bool = True
 
     def __init__(self, *args, rubric_generator: RubricGenerator | None = None, **kwargs):
@@ -58,11 +60,20 @@ class RubricEvaluatorMixin:
             context = self._rubric_conversation_context(query)
             if context:
                 contexts[query.qid] = context
-        await self.rubric_generator.generate_experiment_async(experiment, conversation_contexts=contexts)
+        try:
+            await self.rubric_generator.generate_experiment_async(experiment, conversation_contexts=contexts)
+        except RuntimeError as error:
+            if not any(query.rubric for query in experiment):
+                raise
+            warnings.warn(f"{error} The {self.name} evaluator skips these queries.", stacklevel=2)
 
     async def _prepare_query(self, query: Query) -> None:
         if not self._rubric_for(query):
-            query.rubric = await self.rubric_generator.generate_async(query, self._rubric_conversation_context(query))
+            rubric = await self.rubric_generator.generate_async(query, self._rubric_conversation_context(query))
+            query.rubric = query.rubric or rubric
+
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
+        return super()._prepare_evaluables(query) if query.rubric else []  # type: ignore[misc]
 
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return []
@@ -86,6 +97,7 @@ class RubricEvaluatorMixin:
 
     def _rubric_schema(self, query: Query) -> type[BaseModel]:
         """The per-query response schema, one field per criterion, memoized per distinct rubric."""
+        rubric = self._rubric_for(query)
         fingerprint = query.rubric_fingerprint
         if fingerprint is None:
             raise RuntimeError(
@@ -94,5 +106,6 @@ class RubricEvaluatorMixin:
                 "`evaluate_experiment` and `evaluate_all_evaluables` generate missing rubrics."
             )
         if fingerprint not in self.answer_schema_cache:
-            self.answer_schema_cache[fingerprint] = self._build_evaluation_schema(query.rubric)
+            check_criterion_names(rubric)
+            self.answer_schema_cache[fingerprint] = self._build_evaluation_schema(rubric)
         return self.answer_schema_cache[fingerprint]

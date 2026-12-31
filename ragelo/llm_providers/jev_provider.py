@@ -78,6 +78,8 @@ class JevProvider(BaseLLMProvider):
                 *(self._request(self._state(p), self._questions(p)) for p in batch.prompts), return_exceptions=True
             )
         for future, response in zip(batch.futures, responses):
+            if future.done():
+                continue
             if isinstance(response, BaseException):
                 future.set_exception(response)
             else:
