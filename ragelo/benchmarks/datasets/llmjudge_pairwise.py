@@ -107,7 +107,7 @@ class LLMJudgePairwiseDataset(PairwiseDataset[Preferences]):
         return experiment
 
     def outcome(self, experiment: Experiment, evaluator: BaseAnswerEvaluator, throughput: Throughput) -> Preferences:
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         n_games = correct = ties = 0
         usages = []
         points_by_grades: dict[tuple[int, int], list[float]] = {}

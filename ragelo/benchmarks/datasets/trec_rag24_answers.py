@@ -247,7 +247,7 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
         return experiment
 
     def outcome(self, experiment: Experiment, evaluator: BaseAnswerEvaluator, throughput: Throughput) -> Tournament:
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         n_games = decided = agreeing = ties = 0
         usages = []
         for query in experiment:

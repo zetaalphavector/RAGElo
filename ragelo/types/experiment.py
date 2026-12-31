@@ -25,17 +25,8 @@ from ragelo.presenters import render_evaluation, render_retrieval_comparison, re
 from ragelo.retrievers import RetrievedDocument, Retriever, RunFile
 from ragelo.types.answer_formats import SubtopicJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable
-from ragelo.types.evaluator_utils import resolve_evaluator_result_type
 from ragelo.types.query import Query
-from ragelo.types.results import (
-    AnswerEvaluatorResult,
-    EloTournamentResult,
-    EvaluatorResult,
-    MetricComparison,
-    PairwiseGameEvaluatorResult,
-    RetrievalComparisonResult,
-    RetrievalEvaluatorResult,
-)
+from ragelo.types.results import EloTournamentResult, EvaluatorResult, MetricComparison, RetrievalComparisonResult
 from ragelo.utils import call_async_fn, get_pbar, read_csv
 
 if TYPE_CHECKING:
@@ -1106,69 +1097,36 @@ class Experiment:
             except json.JSONDecodeError as e:
                 logger.error(f"Invalid JSON in results cache, skipping line: {e}")
                 continue
-            evaluator_name = result.get("evaluator_name")
-            if evaluator_name is None:
-                logger.error("Evaluator name not found in result. Skipping")
-                continue
             try:
-                if evaluator_name == "EloTournament":
+                if result["evaluator_name"] == "EloTournament":
                     self.elo_tournaments.append(EloTournamentResult.model_validate(result))
                     continue
-                # Disambiguate retrieval vs. answer evaluators (which can share names
-                # like "domain_expert") by inspecting the persisted dict shape:
-                #  - "did" present  -> retrieval result
-                #  - "agent_a"/"agent_b" or "agent" -> answer-side result
-                if "did" in result:
-                    kind: Literal["retrieval", "answer"] | None = "retrieval"
-                elif "agent_a" in result or "agent_b" in result or "agent" in result:
-                    kind = "answer"
-                else:
-                    kind = None
-                expected_result_type = resolve_evaluator_result_type(evaluator_name, kind=kind)
-                result = expected_result_type.model_validate(result)
-            except Exception as e:  # noqa: BLE001
-                logger.error(f"Failed to validate result for evaluator {evaluator_name}: {e}")
+                evaluable = self.__find_evaluable(result)
+                result = evaluable.result_type.model_validate(result)
+            except KeyError as e:
+                logger.warning(f"Skipping a saved evaluation, because {e} is missing")
                 continue
-
-            if result.qid not in self.queries:
-                logger.warning(f"Query {result.qid} not found. Skipping evaluation.")
+            except ValueError as e:
+                logger.error(f"Skipping a saved evaluation, because it is not valid: {e}")
                 continue
-
-            query = self.queries[result.qid]
-            evaluable: Evaluable
-            if isinstance(result, RetrievalEvaluatorResult):
-                if result.did not in query.retrieved_docs:
-                    logger.warning(f"Document {result.did} not found in query {result.qid}. Skipping")
-                    continue
-                evaluable = query.retrieved_docs[result.did]
-            elif isinstance(result, PairwiseGameEvaluatorResult):
-                if result.game_id not in query.pairwise_games:
-                    if result.agent_a in query.answers and result.agent_b in query.answers:
-                        query.add_pairwise_game(result.agent_a, result.agent_b)
-                    else:
-                        logger.warning(
-                            f"Pairwise game {result.game_id} not found in query {result.qid} "
-                            f"and cannot reconstruct (missing agent answers). Skipping"
-                        )
-                        continue
-                evaluable = query.pairwise_games[result.game_id]
-            elif isinstance(result, AnswerEvaluatorResult):
-                if result.agent not in query.answers:
-                    logger.warning(f"Answer from agent {result.agent} not found in query {result.qid}. Skipping")
-                    continue
-                evaluable = query.answers[result.agent]
-            else:
-                logger.error(f"Unknown result type {type(result)}. Skipping.")
-                continue
-
             self.add_evaluation(
-                (query, evaluable),
+                (self.queries[result.qid], evaluable),
                 result,
                 should_save=False,
                 exist_ok=True,
                 force=True,
                 should_print=False,
             )
+
+    def __find_evaluable(self, result: dict[str, Any]) -> Evaluable:
+        """Returns the document, the answer or the game of a saved result."""
+        query = self.queries[result["qid"]]
+        if "did" in result:
+            return query.retrieved_docs[result["did"]]
+        if "agent" in result:
+            return query.answers[result["agent"]]
+        agents = result["agent_a"], result["agent_b"]
+        return query.get_pairwise_game(*agents) or query.add_pairwise_game(*agents)
 
     def __len__(self):
         return len(self.queries)

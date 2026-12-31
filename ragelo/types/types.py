@@ -7,9 +7,6 @@ class StrEnum(enum.StrEnum):
         raise ValueError(f"{value!r} is not one of the {cls.__name__}: {', '.join(cls)}")
 
 
-result_type_registry: dict[str, type] = {}
-
-
 class RetrievalEvaluatorTypes(StrEnum):
     CUSTOM_PROMPT = "custom_prompt"
     DOMAIN_EXPERT = "domain_expert"

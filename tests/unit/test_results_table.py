@@ -2,7 +2,7 @@ import csv
 
 import pytest
 
-from ragelo import Experiment
+from ragelo import Experiment, get_retrieval_evaluator
 from ragelo.types.answer_formats import (
     Criterion,
     CriterionEvaluationPointwise,
@@ -128,6 +128,23 @@ def test_a_reopened_experiment_has_the_same_table_and_tournaments(tmp_path):
 
     assert reopened.get_results() == experiment.get_results()
     assert reopened.elo_tournaments == [TOURNAMENT]
+
+
+def test_named_evaluators_of_the_same_type_keep_their_own_evaluations(tmp_path, llm_provider_mock_retrieval):
+    path = tmp_path / "names.json"
+    experiment = Experiment("names", save_path=path)
+    experiment.add_query("What is the capital of Brazil?", query_id="q0")
+    experiment.add_retrieved_doc("Brasília is the capital.", query_id="q0", doc_id="doc1")
+    evaluators = [
+        get_retrieval_evaluator("reasoner", llm_provider_mock_retrieval, name=name, guidelines=name)
+        for name in ("strict", "lenient")
+    ]
+    for evaluator in evaluators * 2:
+        evaluator.evaluate_experiment(experiment)
+    assert llm_provider_mock_retrieval.async_call_mocker.call_count == 2
+
+    for results in (experiment.get_results(), Experiment.load("names", path).get_results()):
+        assert [row["evaluator_name"] for row in results] == ["strict", "lenient"]
 
 
 def test_loading_from_a_wrong_path_raises_an_error_and_creates_nothing(tmp_path):

@@ -17,7 +17,7 @@ from ragelo.types.answer_formats import (
 )
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
-from ragelo.types.types import AnswerEvaluatorTypes, result_type_registry
+from ragelo.types.types import AnswerEvaluatorTypes
 from ragelo.utils import call_async_fn, warn_ignored_arguments
 
 logger = logging.getLogger(__name__)
@@ -176,7 +176,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 qid=query.qid,
                 agent_a=first,
                 agent_b=second,
-                evaluator_name=str(self.config.evaluator_name),
+                evaluator_name=self.name,
                 answer=answer,  # type: ignore[arg-type]
                 usage=usage,
             )
@@ -351,7 +351,6 @@ class AnswerEvaluatorFactory:
             if name in cls.registry:
                 logger.warning(f"Overwriting {name} in registry")
             cls.registry[name] = wrapped_class
-            result_type_registry[f"answer:{name}"] = wrapped_class.result_type
             return wrapped_class
 
         return inner_wrapper

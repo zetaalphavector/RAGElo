@@ -81,7 +81,7 @@ class Dataset(ABC, Generic[T_Evaluator, T_Outcome]):
         results_dir = Path(results_dir)
         results_dir.mkdir(parents=True, exist_ok=True)
         experiment = self.to_experiment(experiment_name, save_path=str(results_dir / f"{experiment_name}.json"))
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         n_cached = sum(name in item.evaluations for item in self.items(experiment))
         started = clock()
         evaluator.evaluate_experiment(experiment)

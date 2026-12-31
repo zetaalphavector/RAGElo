@@ -41,6 +41,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
     def __init__(self, config: T_Config, llm_provider: BaseLLMProvider):
         self.config = config
+        self.name = config.name or str(config.evaluator_name)
         if config.result_type:
             self.answer_format = config.result_type
         self.llm_provider = llm_provider
@@ -238,7 +239,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     def _build_result(self, query: Query, evaluable: Evaluable, **fields: Any) -> T_Result:
         return self.result_type(
             qid=query.qid,
-            evaluator_name=str(self.config.evaluator_name),
+            evaluator_name=self.name,
             **self._get_identifiers(evaluable),
             **fields,
         )
@@ -256,7 +257,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
         An evaluation without a fingerprint comes from an older version and counts as current.
         """
-        stored = evaluable.evaluations.get(str(self.config.evaluator_name))
+        stored = evaluable.evaluations.get(self.name)
         if self.config.force or stored is None or stored.failed:
             return None
         if stored.fingerprint is None:

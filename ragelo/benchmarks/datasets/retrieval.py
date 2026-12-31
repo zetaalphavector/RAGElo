@@ -121,7 +121,7 @@ class RetrievalDataset(Dataset[BaseRetrievalEvaluator, Judgments]):
         return [document for query in experiment for document in query.retrieved_docs.values()]
 
     def outcome(self, experiment: Experiment, evaluator: BaseRetrievalEvaluator, throughput: Throughput) -> Judgments:
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         documents = self.items(experiment)
         results = [document.evaluations[name] for document in documents if name in document.evaluations]
         scores: dict[str, dict[str, float]] = {}

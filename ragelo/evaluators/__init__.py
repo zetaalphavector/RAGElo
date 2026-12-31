@@ -7,7 +7,6 @@ from ragelo.evaluators.retrieval_evaluators import (
     ReasonerEvaluator,
     RetrievalEvaluatorFactory,
 )
-from ragelo.types.evaluator_utils import resolve_evaluator_result_type
 
 __all__ = [
     "CustomPromptEvaluator",
@@ -17,5 +16,4 @@ __all__ = [
     "RDNAMEvaluator",
     "ReasonerEvaluator",
     "RetrievalEvaluatorFactory",
-    "resolve_evaluator_result_type",
 ]

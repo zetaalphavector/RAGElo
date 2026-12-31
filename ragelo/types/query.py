@@ -10,7 +10,6 @@ from pydantic import BaseModel, PrivateAttr, field_validator
 
 from ragelo.types.answer_formats import Criterion, GradedJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
-from ragelo.types.evaluator_utils import resolve_evaluator_result_type
 from ragelo.types.results import EvaluatorResult, RetrievalEvaluatorResult
 
 logger = logging.getLogger(__name__)
@@ -207,15 +206,12 @@ class Query(BaseModel):
             force bool: Whether to replace an evaluation with the same fingerprint.
             exist_ok bool: Whether to skip the warning about an evaluation that is already there.
         """
-        expected_result_type = resolve_evaluator_result_type(evaluation.evaluator_name, evaluable)
-        if not isinstance(evaluation, expected_result_type):
-            evaluator_name = evaluation.evaluator_name
+        if not isinstance(evaluation, evaluable.result_type):
             raise TypeError(
-                f"Evaluator {evaluator_name} must produce a {expected_result_type} for "
-                f"{evaluable.__class__.__name__}; got {type(evaluation)}"
+                f"The evaluation of a {type(evaluable).__name__} must be a {evaluable.result_type.__name__}, "
+                f"not a {type(evaluation).__name__}"
             )
 
-        # Enforce single, consistent type per evaluator name on this evaluable
         evaluator_name = evaluation.evaluator_name
         stored = evaluable.evaluations.get(evaluator_name)
         is_repeated = stored and not stored.failed and stored.fingerprint == evaluation.fingerprint

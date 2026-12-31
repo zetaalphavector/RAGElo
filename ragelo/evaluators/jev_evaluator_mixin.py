@@ -29,7 +29,7 @@ class JevEvaluatorMixin:
     def _batch_key(self, query: Query) -> str:
         """What is evaluated for one query shares its requests. Two experiments reuse query ids, so the key names
         this query object and not only its id."""
-        return f"{self.config.evaluator_name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
+        return f"{self.name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
 
     @staticmethod
     def _jev_answer(llm_response: LLMResponseType[BaseModel], question: str) -> JevAnswer:

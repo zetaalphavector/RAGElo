@@ -18,7 +18,6 @@ from ragelo.types.configurations import RDNAMEvaluatorConfig
 from ragelo.types.evaluables import Document
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
-from ragelo.types.results import RDNAMEvaluatorResult
 from ragelo.types.types import RetrievalEvaluatorTypes
 from ragelo.utils import string_to_template
 
@@ -36,7 +35,6 @@ class RDNAMEvaluator(BaseRetrievalEvaluator[RDNAMEvaluatorConfig]):
     """
 
     config: RDNAMEvaluatorConfig
-    result_type = RDNAMEvaluatorResult
     answer_format = RDNAMEvaluationAnswer
     relevance_grades = (
         "not relevant, should never be shown for this query",

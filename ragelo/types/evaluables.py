@@ -2,11 +2,17 @@ from __future__ import annotations
 
 import logging
 import warnings
-from typing import Any, Generic, Self
+from typing import Any, ClassVar, Generic, Self
 
 from pydantic import BaseModel, computed_field, field_validator, model_validator
 
-from ragelo.types.results import AnswerEvaluatorResult, PairwiseGameEvaluatorResult, RetrievalEvaluatorResult, T_Result
+from ragelo.types.results import (
+    AnswerEvaluatorResult,
+    EvaluatorResult,
+    PairwiseGameEvaluatorResult,
+    RetrievalEvaluatorResult,
+    T_Result,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +32,7 @@ class Evaluable(BaseModel, Generic[T_Result]):
         metadata Optional[dict[str, Any]]: Metadata that can be templated in the prompt.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]]
     qid: str
     metadata: dict[str, Any] | None = None
     evaluations: dict[str, T_Result] = {}
@@ -64,6 +71,7 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
             the score attributed by each agent for this document.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]] = RetrievalEvaluatorResult
     did: str
     text: str
     retrieved_by: dict[str, float] = {}
@@ -182,6 +190,7 @@ class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
             not record them. Use [] if there were none.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]] = AnswerEvaluatorResult
     agent: str
     text: str | None = None
     conversation: list[ChatMessage] | None = None
@@ -256,6 +265,7 @@ class PairwiseGame(Evaluable[PairwiseGameEvaluatorResult]):
         agent_b_answer AgentAnswer: The answer provided by the second agent.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]] = PairwiseGameEvaluatorResult
     agent_a_answer: AgentAnswer
     agent_b_answer: AgentAnswer
     reversed: bool = False

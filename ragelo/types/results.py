@@ -104,6 +104,7 @@ class RetrievalEvaluatorResult(EvaluatorResult):
     answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
         RetrievalEvaluationAnswer,
         RubricCoverageAnswerFormat,
+        RDNAMEvaluationAnswer,
     )
 
     @property
@@ -257,36 +258,6 @@ class RetrievalComparisonResult(BaseModel):
     agent_a: str
     agent_b: str
     metrics: dict[str, MetricComparison]
-
-
-class RDNAMEvaluatorResult(RetrievalEvaluatorResult):
-    """Specialized retrieval result for RDNAM (answer is typically RDNAMEvaluationAnswer)."""
-
-    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (RDNAMEvaluationAnswer,)
-
-    @property
-    def intent_match(self) -> float | None:
-        if self.answer and hasattr(self.answer, "intent_match"):
-            return self.answer.intent_match  # type: ignore
-        return None
-
-    @property
-    def trustworthiness(self) -> float | None:
-        if self.answer and hasattr(self.answer, "trustworthiness"):
-            return self.answer.trustworthiness  # type: ignore
-        return None
-
-    def strigify_answer(self) -> str:
-        if (
-            self.answer
-            and hasattr(self.answer, "score")
-            and hasattr(self.answer, "reasoning")
-            and hasattr(self.answer, "intent_match")
-            and hasattr(self.answer, "trustworthiness")
-        ):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}\
-            Intent Match: {self.answer.intent_match}\nTrustworthiness: {self.answer.trustworthiness}"
-        return "No answer available"
 
 
 T_Result = TypeVar("T_Result", bound=EvaluatorResult)

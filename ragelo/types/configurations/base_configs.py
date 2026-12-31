@@ -44,6 +44,11 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
         default=None,
         description="The name of the evaluator to use.",
     )
+    name: str | None = Field(
+        default=None,
+        description="The name that the evaluations are stored under. Defaults to the name of the evaluator. An "
+        "experiment keeps one evaluation for each name, so evaluators of the same type need different names.",
+    )
 
     system_prompt: Template | str | None = Field(
         default=None,

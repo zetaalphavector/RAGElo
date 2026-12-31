@@ -501,6 +501,13 @@ print(result.answer.model_dump_json(indent=2))
 ```
 Note that, in this example, we passed to the `evaluate` method two dictionaries with metadata for the query and the document. This metadata is injected into the prompt by matching their keys into the placeholders in the prompt (note the `document.metadata.date` and `query.metadata.today_date` templates.)
 
+An experiment keeps one evaluation for each evaluator name. To use two evaluators of the same type, give each one a `name`:
+
+```python
+strict = get_retrieval_evaluator("reasoner", llm_provider="openai", name="strict", guidelines="Be strict.")
+lenient = get_retrieval_evaluator("reasoner", llm_provider="openai", name="lenient", guidelines="Be lenient.")
+```
+
 For a comprehensive example of how to use RAGElo, see the [docs/examples/notebooks/rag_eval.ipynb](https://github.com/zetaalphavector/RAGElo/blob/master/docs/examples/notebooks/rag_eval.ipynb) notebook.
 
 ## 🚀 CLI Quickstart
