@@ -282,7 +282,7 @@ class TestCustomPromptEvaluator:
 
         assert query.retrieved_docs["d"].evaluation.answer == answer
         assert query.get_qrels() == {}
-        assert "does not contribute a relevance label" in caplog.text
+        assert "1 of 1 documents do not have a score" in caplog.text
 
     @pytest.mark.parametrize(
         ("relevance_grades", "bounds"),

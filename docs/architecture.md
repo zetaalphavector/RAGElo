@@ -52,8 +52,8 @@ flowchart TB
 
     rubric -->|"evaluators read it, never invent it"| retrieval
     rubric --> answer
-    stored -->|"GradedJudgment.relevance"| flat
-    stored -->|"SubtopicJudgment.subtopics"| subtopic
+    stored -->|"relevance()"| flat
+    stored -->|"subtopics()"| subtopic
 ```
 
 ## The contracts
@@ -68,7 +68,7 @@ flowchart TB
 | evaluation, storage | `Query.add_evaluation` | A document, an answer or a game has one evaluation for each evaluator name. |
 | evaluator, LLM | `answer_format` of the evaluator | It is the schema of the LLM response. The option `result_type` replaces it. |
 | storage, evaluation | the `answer_format` tag | It tells which class to load. See [Loading an answer](#loading-an-answer). |
-| evaluation, measure | `GradedJudgment`, `SubtopicJudgment` | An evaluation returns its own relevance or subtopics. You can add an answer format without a change in `get_qrels` or `get_rubric_qrels`. |
+| evaluation, measure | the methods `relevance()` and `subtopics()` of an answer | An evaluation returns its own relevance or subtopics. You can add an answer format without a change in `get_qrels` or `get_rubric_qrels`. |
 | criteria, total | computed fields of the rubric formats | A total always matches its criteria. See [Totals are calculated](#totals-are-calculated). |
 
 ### Adding a query twice
@@ -88,6 +88,7 @@ systems that already have documents for the query. `Experiment.run_retrievers` c
 without its documents, and saves after each call.
 
 - An interrupted run continues where it stopped.
+- If the scores of a system do not go from high to low, they are ignored. The order of its documents is the ranking.
 - After you add another system, only its new documents are evaluated.
 - One evaluation of a document counts for all the systems that found it.
 
@@ -173,9 +174,8 @@ These metrics need `pyndeval`. It is installed with `pip install 'ragelo[eval]'`
 `compare_retrieval` uses the same evaluations, and compares the two systems on each query. It returns the differences,
 the number of queries won, tied and lost, and a p-value from a two-sided permutation test.
 
-Both systems are measured on the same queries: all the evaluated ones, or the ones with a rubric for the coverage
-metrics. If a system returned nothing for a query, the query counts as 0. `evaluate_retrieval` does the same, and the
-means are equal. In `MetricComparison`, the mean difference and the counts are calculated from `per_query_delta`.
+Both systems are measured on the same queries: the ones with at least one evaluated document. If a system returned
+nothing for such a query, the query counts as 0. `evaluate_retrieval` does the same, and the means are equal. In `MetricComparison`, the mean difference and the counts are calculated from `per_query_delta`.
 
 ## Known limits
 

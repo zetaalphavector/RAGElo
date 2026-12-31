@@ -1,5 +1,5 @@
 import re
-from typing import Literal, Protocol, Self, runtime_checkable
+from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 from pydantic.json_schema import SkipJsonSchema
@@ -52,26 +52,6 @@ def swap_pairwise_labels(text: str) -> str:
         r"\bResponse A\b|\bResponse B\b"
     )
     return pattern.sub(lambda match: swaps[match.group(0)], text)
-
-
-@runtime_checkable
-class GradedJudgment(Protocol):
-    """An answer with a relevance score.
-
-    `get_qrels` calls `relevance()`. None means that the document has no score.
-    """
-
-    def relevance(self) -> float | int | None: ...
-
-
-@runtime_checkable
-class SubtopicJudgment(Protocol):
-    """An answer that lists the covered criteria.
-
-    `get_rubric_qrels` calls `subtopics()` and creates one row for each criterion.
-    """
-
-    def subtopics(self) -> list[str]: ...
 
 
 class EvaluationAnswer(BaseModel):

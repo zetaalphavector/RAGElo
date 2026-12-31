@@ -411,7 +411,7 @@ class TestExperiment:
 
         assert qrels["0"] == {"0": 2}
         assert qrels["1"] == {}
-        assert "does not have an evaluation" in caplog.text
+        assert "2 of 2 documents do not have a score from reasoner" in caplog.text
 
     def test_get_qrels_zeroes_scores_below_the_threshold(self, experiment):
         """Below-threshold documents stay in the qrels with relevance 0 rather than being dropped.

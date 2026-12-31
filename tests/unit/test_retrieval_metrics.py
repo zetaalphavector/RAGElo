@@ -1,0 +1,128 @@
+import itertools
+import json
+
+import pytest
+
+from ragelo import Criterion, Document, Experiment, RetrievedDocument
+from ragelo.measures import paired_permutation_pvalue
+from ragelo.types.answer_formats import RetrievalEvaluationAnswer, RubricCoverageAnswerFormat
+from ragelo.types.results import RetrievalEvaluatorResult
+
+
+@pytest.fixture
+def experiment():
+    experiment = Experiment("metrics", save_on_disk=False)
+    for qid in ("q0", "q1"):
+        experiment.add_query(f"Question {qid}?", query_id=qid)
+    return experiment
+
+
+def add_score(experiment, qid, did, score, name="reasoner"):
+    result = RetrievalEvaluatorResult(
+        qid=qid, did=did, evaluator_name=name, answer=RetrievalEvaluationAnswer(reasoning="r", score=score)
+    )
+    experiment.add_evaluation((experiment[qid], experiment[qid].retrieved_docs[did]), result)
+
+
+@pytest.mark.parametrize("deltas", [[0.1] * 9 + [-0.1] * 2, [0.1, 0.2, 0.3, -0.3, 0.1, 0.4], [0.7, -0.1, 0.2, 0.3]])
+def test_the_p_value_counts_equal_sums(deltas):
+    tenths = [round(delta * 10) for delta in deltas]
+    signs = itertools.product((1, -1), repeat=len(tenths))
+    sums = [abs(sum(sign * value for sign, value in zip(row, tenths))) for row in signs]
+    exact = sum(value >= abs(sum(tenths)) for value in sums) / len(sums)
+
+    assert paired_permutation_pvalue(deltas) == pytest.approx(exact, abs=0.02)
+
+
+def test_the_order_of_a_csv_file_is_the_ranking(experiment, tmp_path):
+    path = tmp_path / "documents.csv"
+    path.write_text(
+        "qid,did,document,agent\nq0,z,best,bm25\nq0,m,middle,bm25\nq0,m,middle,knn\nq0,a,worst,bm25\nq0,z,best,knn\n"
+    )
+    experiment.add_documents_from_csv(str(path), agent_col="agent")
+
+    assert experiment.get_runs() == {
+        "bm25": {"q0": {"z": 1, "m": 1 / 2, "a": 1 / 3}},
+        "knn": {"q0": {"m": 1, "z": 1 / 2}},
+    }
+
+
+def test_both_methods_leave_out_queries_without_evaluations(experiment):
+    pytest.importorskip("ir_measures")
+    for qid in ("q0", "q1"):
+        for agent in ("a", "b"):
+            experiment.add_retrieved_doc("text", qid, "d", agent=agent)
+    add_score(experiment, "q0", "d", 2)
+    metrics = ["Precision@1", "nDCG@10", "Judged@10", "RR", "NumRet"]
+
+    results = experiment.evaluate_retrieval(metrics)
+    comparison = experiment.compare_retrieval("a", "b", metrics)
+
+    assert list(results["a"]) == list(comparison.metrics) == metrics
+    assert results["a"] == {name: metric.mean_a for name, metric in comparison.metrics.items()}
+    assert results["a"]["Precision@1"] == 1
+
+
+def test_coverage_metrics_leave_out_queries_without_evaluations(experiment):
+    pytest.importorskip("pyndeval")
+    for query in experiment:
+        query.rubric = [Criterion(criterion_name=name, short_question="?") for name in ("one", "two")]
+        experiment.add_retrieved_doc("text", query.qid, "d", agent="a")
+    answer = RubricCoverageAnswerFormat(reasoning="r", criteria_addressed=["one"], score=1)
+    result = RetrievalEvaluatorResult(qid="q0", did="d", evaluator_name="rubric_coverage", answer=answer)
+    experiment.add_evaluation((experiment["q0"], experiment["q0"].retrieved_docs["d"]), result)
+
+    assert experiment.evaluate_retrieval(["StRecall@10"]) == {"a": {"StRecall@10": 0.5}}
+
+
+def test_several_evaluators_need_a_choice(experiment):
+    pytest.importorskip("ir_measures")
+    for name, score in (("strict", 0), ("lenient", 2)):
+        experiment.add_retrieved_doc("text", "q0", "d", agent="a")
+        add_score(experiment, "q0", "d", score, name)
+
+    for calculate in (
+        experiment.get_qrels,
+        experiment["q0"].get_qrels,
+        lambda: experiment.evaluate_retrieval(["P@1"]),
+    ):
+        with pytest.raises(ValueError, match="lenient, strict.*retrieval_evaluator_name"):
+            calculate()
+    assert experiment.evaluate_retrieval(["P@1"], retrieval_evaluator_name="lenient") == {"a": {"P@1": 1}}
+
+
+class ListRetriever:
+    def __init__(self, *documents):
+        self.documents = [RetrievedDocument(did=did, text=text, score=score) for did, text, score in documents]
+
+    async def retrieve(self, query, top_k):
+        return self.documents
+
+
+def test_the_order_of_a_retriever_is_the_ranking(experiment, caplog):
+    distances = ListRetriever(("near", "n", 0.1), ("middle", "m", 0.5), ("far", "f", 0.9))
+
+    experiment.run_retrievers({"distances": distances}, top_k=2)
+
+    assert experiment.get_runs()["distances"]["q0"] == {"near": 1, "middle": 1 / 2}
+    assert caplog.text.count("do not go from high to low") == 1
+
+
+def test_a_conflict_adds_no_documents_of_a_retriever(experiment):
+    experiment.add_retrieved_doc("Paris", "q0", "2", agent="a")
+
+    with pytest.raises(ValueError, match="document 2"):
+        experiment.run_retrievers({"b": ListRetriever(("1", "x", 2), ("2", "Lyon", 1))}, top_k=5)
+
+    assert "b" not in experiment["q0"].retrieval_systems
+
+
+def test_a_run_file_decides_the_query_of_a_document(experiment, tmp_path):
+    path = tmp_path / "run.txt"
+    path.write_text("q0 Q0 d 1 9 a\nq0 Q0 e 2 8 a\nq0 Q0 e 1 7 b\nq1 Q0 d 1 6 a\nq1 Q0 gone 2 5 a\nq9 Q0 d 1 5 a\n")
+    corpus = {did: Document(qid="corpus", did=did, text=did, metadata={"url": did}) for did in ("d", "e")}
+
+    experiment.add_retrieved_docs_from_runfile(str(path), corpus, top_k=1)
+
+    assert experiment.get_runs() == {"a": {"q0": {"d": 9}, "q1": {"d": 6}}, "b": {"q0": {"e": 7}}}
+    assert json.dumps(experiment["q1"].retrieved_docs["d"].metadata) == '{"url": "d"}'

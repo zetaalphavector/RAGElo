@@ -6,9 +6,10 @@ import json
 import logging
 import os
 import warnings
-from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from statistics import fmean
 from typing import TYPE_CHECKING, Any, Literal, Self
 
 from ragelo.measures import (
@@ -23,14 +24,14 @@ from ragelo.measures import (
 )
 from ragelo.presenters import render_evaluation, render_retrieval_comparison, render_retrieval_summary
 from ragelo.retrievers import RetrievedDocument, Retriever, RunFile
-from ragelo.types.answer_formats import SubtopicJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable
-from ragelo.types.query import Query
+from ragelo.types.query import LabelKind, Query, find_labeler, find_labelers, get_labels
 from ragelo.types.results import EloTournamentResult, EvaluatorResult, MetricComparison, RetrievalComparisonResult
-from ragelo.utils import call_async_fn, get_pbar, read_csv
+from ragelo.utils import call_async_fn, get_pbar, read_csv, warn_once
 
 if TYPE_CHECKING:
     from ir_measures import Qrel
+    from ir_measures.measures import Measure
 
 logger = logging.getLogger(__name__)
 
@@ -245,7 +246,7 @@ class Experiment:
             doc: The document, or its text.
             query_id: The id of the query. Required if `doc` is a text.
             doc_id: The id of the document. Required if `doc` is a text.
-            score: The score of the document from the agent.
+            score: The score of the document from the agent. The score of the n-th document without one is 1/n.
             agent: The agent that retrieved the document.
             force: Whether to replace the text and the metadata of the stored document. The new document
                 starts without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
@@ -302,7 +303,7 @@ class Experiment:
         async def fetch(query: Query, name: str, retriever: Retriever):
             async with semaphore:
                 try:
-                    return query, name, list(await retriever.retrieve(query, top_k))
+                    return query, name, list(await retriever.retrieve(query, top_k))[:top_k]
                 except Exception as error:  # noqa: BLE001 - collected and re-raised as one RuntimeError
                     return query, name, error
 
@@ -336,7 +337,7 @@ class Experiment:
             ) from error
 
     def __add_run(self, query: Query, agent: str, docs: list[RetrievedDocument]) -> None:
-        for rank, doc in enumerate(docs):
+        for doc in docs:
             pooled = query.retrieved_docs.get(doc.did)
             if pooled is not None and pooled.text != doc.text:
                 raise ValueError(
@@ -344,7 +345,15 @@ class Experiment:
                     "differs from the pooled copy. Retrievers searching different corpora must namespace "
                     "their document IDs."
                 )
-            score = doc.score if doc.score is not None else 1 / (rank + 1)
+        ranks = [1 / position for position in range(1, len(docs) + 1)]
+        scores = [rank if doc.score is None else doc.score for doc, rank in zip(docs, ranks)]
+        if scores != sorted(scores, reverse=True):
+            warn_once(
+                f"The scores of the retriever {agent} do not go from high to low. They are ignored, and the order of the "
+                "documents is used as the ranking."
+            )
+            scores = ranks
+        for doc, score in zip(docs, scores):
             query.add_retrieved_doc(
                 Document(qid=query.qid, did=doc.did, text=doc.text, metadata=doc.metadata),
                 score=score,
@@ -463,34 +472,22 @@ class Experiment:
             metrics: The names of the metrics. `alpha_nDCG`, `alpha_DCG`, `StRecall`, `NRBP` and `nNRBP` measure how
                 much of the rubric is covered, and need the `rubric_coverage` evaluator.
             relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
-            retrieval_evaluator_name: The retrieval evaluator to use. By default, any evaluator is used.
+            retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
 
         Returns:
-            The mean of each metric, by agent. For example, `{"agent1": {"nDCG@10": 0.6}}`.
+            The mean of each metric, by agent. For example, `{"agent1": {"nDCG@10": 0.6}}`. Queries without
+                evaluations are left out.
 
         Raises:
             ImportError: If `ir_measures` is not installed.
             ValueError: If a metric does not exist, or if no document has a score.
         """
 
-        measures = [parse_measure(metric) for metric in metrics]
-        metrics = [str(m) for m in measures]
-        flat_measures = [m for m in measures if not is_coverage_measure(m)]
-        coverage_measures = [m for m in measures if is_coverage_measure(m)]
-
-        qrels = self.__get_scored_qrels(relevance_threshold, retrieval_evaluator_name) if flat_measures else {}
-        rubric_qrels = self.__get_scored_rubric_qrels(retrieval_evaluator_name) if coverage_measures else []
-        runs = self.get_runs()
-        results = {}
-        for agent, run in runs.items():
-            scores: dict[str, float] = {}
-            if flat_measures:
-                scores.update(calc_aggregate(flat_measures, qrels, run))
-            if coverage_measures:
-                scores.update(calc_aggregate(coverage_measures, rubric_qrels, make_run(run)))
-            results[agent] = scores
-
-        render_retrieval_summary(results, metrics, relevance_threshold, self.rich_print)
+        measures = {str(metric): parse_measure(metric) for metric in metrics}
+        results = self.__score_runs(
+            calc_aggregate, self.get_runs(), measures, relevance_threshold, retrieval_evaluator_name
+        )
+        render_retrieval_summary(results, list(measures), relevance_threshold, self.rich_print)
         return results
 
     def compare_retrieval(
@@ -513,42 +510,25 @@ class Experiment:
             agent_b: The second agent.
             metrics: The names of the metrics, as in `evaluate_retrieval`.
             relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
-            retrieval_evaluator_name: The retrieval evaluator to use. By default, any evaluator is used.
+            retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
             n_permutations: The number of permutations in the test.
             seed: The seed of the test.
         """
-        measures = [parse_measure(metric) for metric in metrics]
-        flat_measures = [m for m in measures if not is_coverage_measure(m)]
-        coverage_measures = [m for m in measures if is_coverage_measure(m)]
-
         runs = self.get_runs([agent_a, agent_b])
         unknown = [agent for agent in (agent_a, agent_b) if agent not in runs]
         if unknown:
             known = sorted({agent for query in self for agent in query.retrieval_systems})
             raise ValueError(f"No retrieved documents for {', '.join(unknown)}. Agents with runs: {known}")
 
-        qrels = self.__get_scored_qrels(relevance_threshold, retrieval_evaluator_name) if flat_measures else {}
-        rubric_qrels = self.__get_scored_rubric_qrels(retrieval_evaluator_name) if coverage_measures else []
-        flat_qids = {qid for qid, judgments in qrels.items() if judgments}
-        coverage_qids = {qrel.query_id for qrel in rubric_qrels}
-
-        per_agent: dict[str, dict[str, dict[str, float]]] = {}
-        for agent in (agent_a, agent_b):
-            scores = calc_per_query(flat_measures, qrels, runs[agent]) if flat_measures else {}
-            if coverage_measures:
-                scores.update(calc_per_query(coverage_measures, rubric_qrels, make_run(runs[agent])))
-            per_agent[agent] = scores
-
+        measures = {str(metric): parse_measure(metric) for metric in metrics}
+        scores = self.__score_runs(calc_per_query, runs, measures, relevance_threshold, retrieval_evaluator_name)
         comparisons: dict[str, MetricComparison] = {}
-        for measure in measures:
-            name = str(measure)
-            qids = sorted(coverage_qids if is_coverage_measure(measure) else flat_qids)
-            scores_a = per_agent[agent_a].get(name, {})
-            scores_b = per_agent[agent_b].get(name, {})
-            deltas = {qid: scores_b.get(qid, 0.0) - scores_a.get(qid, 0.0) for qid in qids}
+        for name in measures:
+            scores_a, scores_b = scores[agent_a][name], scores[agent_b][name]
+            deltas = {qid: scores_b[qid] - scores_a[qid] for qid in scores_a}
             comparisons[name] = MetricComparison(
-                mean_a=sum(scores_a.get(qid, 0.0) for qid in qids) / len(qids),
-                mean_b=sum(scores_b.get(qid, 0.0) for qid in qids) / len(qids),
+                mean_a=fmean(scores_a.values()),
+                mean_b=fmean(scores_b.values()),
                 p_value=paired_permutation_pvalue(list(deltas.values()), n_permutations, seed),
                 per_query_delta=deltas,
             )
@@ -556,37 +536,44 @@ class Experiment:
         render_retrieval_comparison(result, self.rich_print)
         return result
 
-    def __get_scored_qrels(
-        self, relevance_threshold: int, retrieval_evaluator_name: str | None
-    ) -> dict[str, dict[str, float]]:
-        qrels = self.get_qrels(relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name)
-        self.__check_evaluator("relevance", retrieval_evaluator_name, has_scores=any(qrels.values()))
-        return qrels
+    def __score_runs(
+        self,
+        calculate: Callable[..., dict[str, Any]],
+        runs: dict[str, dict[str, dict[str, float]]],
+        measures: dict[str, Measure],
+        relevance_threshold: int,
+        retrieval_evaluator_name: str | None,
+    ) -> dict[str, dict[str, Any]]:
+        """Returns what `calculate` returns for each agent and metric.
 
-    def __get_scored_rubric_qrels(self, retrieval_evaluator_name: str | None) -> list[Qrel]:
-        qrels = self.get_rubric_qrels(retrieval_evaluator_name)
-        self.__check_evaluator("subtopics", retrieval_evaluator_name, has_scores=bool(qrels))
-        return qrels
-
-    def __check_evaluator(self, score: str, retrieval_evaluator_name: str | None, has_scores: bool) -> None:
-        """Raises an error if the metrics would be 0 without a reason.
-
-        Args:
-            score: The method of an answer that the metrics need.
-            retrieval_evaluator_name: The evaluator to use, or None for any.
-            has_scores: Whether there is anything to calculate the metrics with.
+        Raises:
+            ValueError: If no document has a score.
         """
-        names = {
-            name
-            for query in self
-            for document in query.retrieved_docs.values()
-            for name, evaluation in document.evaluations.items()
-            if callable(getattr(evaluation.answer, score, None))
+        coverage_measures = [measure for measure in measures.values() if is_coverage_measure(measure)]
+        flat_measures = [measure for measure in measures.values() if not is_coverage_measure(measure)]
+        scores: dict[str, dict[str, Any]] = {agent: {} for agent in runs}
+        if flat_measures:
+            qrels = self.get_qrels(relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name)
+            qrels = {qid: labels for qid, labels in qrels.items() if labels}
+            self.__check_scores(qrels, "relevance", retrieval_evaluator_name)
+            for agent, run in runs.items():
+                scores[agent] |= calculate(flat_measures, qrels, run)
+        if coverage_measures:
+            rubric_qrels = self.get_rubric_qrels(retrieval_evaluator_name)
+            self.__check_scores(rubric_qrels, "subtopics", retrieval_evaluator_name)
+            for agent, run in runs.items():
+                scores[agent] |= calculate(coverage_measures, rubric_qrels, make_run(run))
+        return {
+            agent: {name: values[str(measure)] for name, measure in measures.items()}
+            for agent, values in scores.items()
         }
-        if not has_scores or not names or retrieval_evaluator_name not in (None, *names):
+
+    def __check_scores(self, qrels: Collection[Any], kind: LabelKind, retrieval_evaluator_name: str | None) -> None:
+        """Raises an error if there is nothing to measure."""
+        if not qrels:
             raise ValueError(
-                f"No document has {score} scores from {retrieval_evaluator_name or 'a retrieval evaluator'}. "
-                f"Evaluators with such scores: {', '.join(sorted(names)) or 'none'}."
+                f"No document has {kind} scores from {retrieval_evaluator_name or 'a retrieval evaluator'}. "
+                f"Evaluators with such scores: {', '.join(find_labelers(self, kind)) or 'none'}."
             )
 
     def get_rubric_qrels(
@@ -602,32 +589,22 @@ class Experiment:
         metrics would not count that criterion.
 
         Args:
-            retrieval_evaluator_name: The retrieval evaluator to use. By default, any evaluator is used.
+            retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
         """
 
+        evaluator_name = retrieval_evaluator_name or find_labeler(self, "subtopics")
         qrels = []
         for qid, query in self.queries.items():
-            addressed: set[str] = set()
-            for did, document in query.retrieved_docs.items():
-                for name, evaluation in document.evaluations.items():
-                    if retrieval_evaluator_name is not None and name != retrieval_evaluator_name:
-                        continue
-                    answer = evaluation.answer
-                    if not isinstance(answer, SubtopicJudgment) or not callable(answer.subtopics):
-                        continue
-                    for subtopic in answer.subtopics():
-                        addressed.add(subtopic)
-                        qrels.append(make_qrel(qid, did, 1, subtopic=subtopic))
-            for criterion in query.rubric:
-                if criterion.criterion_name not in addressed:
-                    qrels.append(
-                        make_qrel(
-                            qid,
-                            f"{UNADDRESSED_DOC_PREFIX}{criterion.criterion_name}",
-                            1,
-                            subtopic=criterion.criterion_name,
-                        )
-                    )
+            covered = {
+                did: names
+                for did, document in query.retrieved_docs.items()
+                if (names := get_labels(document, evaluator_name, "subtopics")) is not None
+            }
+            if not covered:
+                continue
+            qrels += [make_qrel(qid, did, 1, subtopic=name) for did, names in covered.items() for name in names]
+            missed = {criterion.criterion_name for criterion in query.rubric}.difference(*covered.values())
+            qrels += [make_qrel(qid, f"{UNADDRESSED_DOC_PREFIX}{name}", 1, subtopic=name) for name in sorted(missed)]
         if not qrels:
             logger.warning(
                 "No addressed rubric criteria found. Coverage measures need judgements from a "
@@ -648,17 +625,14 @@ class Experiment:
             relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
             output_path: The file to write the result to. By default, nothing is written.
             output_format: The format of the file, "trec" or "json".
-            retrieval_evaluator_name: The retrieval evaluator to use. By default, any evaluator is used.
+            retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
 
         Returns:
             The scores. For example, `{"q0": {"d0": 2}}`.
         """
 
-        qrels = {}
-        for qid, query in self.queries.items():
-            qrels[qid] = query.get_qrels(
-                relevance_threshold=relevance_threshold, retrieval_evaluator_name=retrieval_evaluator_name
-            )
+        evaluator_name = retrieval_evaluator_name or find_labeler(self, "relevance")
+        qrels = {qid: query.get_qrels(relevance_threshold, evaluator_name) for qid, query in self.queries.items()}
         if output_path:
             with open(output_path, "w") as f:
                 if output_format.lower() == "trec":
@@ -926,7 +900,7 @@ class Experiment:
             query_id_col: The column of the query id. Defaults to a common name, such as 'qid' or 'query_id'.
             document_text_col: The column of the document text.
             agent_col: The column of the agent name. If it is None, or if the file does not have this column, the
-                documents are added without an agent.
+                documents are added without an agent. The order of the rows is the ranking of the agent.
             exist_ok: Whether to skip the warning about a document that is already there with a different text.
         """
         documents_read = 0
@@ -968,41 +942,29 @@ class Experiment:
         Args:
             run_file_path: The run file. The best documents of each query must come first.
             corpus: The documents, or their texts, by document id.
-            top_k: The maximum number of documents for each query.
+            top_k: The maximum number of documents for each query and agent.
         """
-        documents_read = set()
+        added: Counter[tuple[str, str]] = Counter()
         missing_docs = set()
-        docs_per_query = {}
-        warned_queries = set()
-
-        if isinstance(next(iter(corpus.values())), str):
-            corpus = {k: str(v) for k, v in corpus.items()}
-
-        if not os.path.isfile(run_file_path):
-            raise FileNotFoundError(f"Run file {run_file_path} not found")
+        unknown_queries = set()
         with open(run_file_path, "r", encoding="utf-8") as f:
             for line in f:
-                qid, _, did, _, score, agent = line.strip().split()
-                if did not in corpus:
-                    missing_docs.add(did)
-                    continue
-                doc = corpus[did]
-                if isinstance(doc, str):
-                    doc = Document(qid=qid, did=did, text=doc)
+                qid, _, did, _, score, agent = line.split()
                 if qid not in self.queries:
-                    if qid not in warned_queries:
-                        warned_queries.add(qid)
-                        logger.warning(f"Query {qid} not found in queries. Skipping")
-                    continue
-                if qid not in docs_per_query:
-                    docs_per_query[qid] = 0
-                if docs_per_query[qid] < top_k:
-                    self.add_retrieved_doc(doc, qid, score=float(score), agent=agent, should_save=False)
-                    docs_per_query[qid] += 1
-                    documents_read.add(did)
-        if len(missing_docs) > 0:
-            logger.warning(f"Loaded {len(documents_read)} documents. {len(missing_docs)} missing docs")
-        if documents_read:
+                    unknown_queries.add(qid)
+                elif did not in corpus:
+                    missing_docs.add(did)
+                elif added[qid, agent] < top_k:
+                    source = corpus[did]
+                    text, metadata = (source.text, source.metadata) if isinstance(source, Document) else (source, None)
+                    doc = Document(qid=qid, did=did, text=text, metadata=metadata)
+                    self.add_retrieved_doc(doc, score=float(score), agent=agent, should_save=False)
+                    added[qid, agent] += 1
+        if unknown_queries:
+            logger.warning(f"Skipped {len(unknown_queries)} unknown queries: {', '.join(sorted(unknown_queries))}")
+        if missing_docs:
+            logger.warning(f"Skipped {len(missing_docs)} documents that are not in the corpus")
+        if added:
             self.save()
 
     def add_agent_answers_from_csv(

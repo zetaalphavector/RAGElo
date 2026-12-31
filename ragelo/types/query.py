@@ -3,16 +3,56 @@ import json
 import logging
 import math
 import warnings
-from collections.abc import Iterator, Sequence
-from typing import Any, Self
+from collections.abc import Iterable, Iterator, Sequence
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, PrivateAttr, field_validator
 
-from ragelo.types.answer_formats import Criterion, GradedJudgment
+from ragelo.types.answer_formats import Criterion
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.results import EvaluatorResult
 
 logger = logging.getLogger(__name__)
+
+
+LabelKind = Literal["relevance", "subtopics"]
+
+
+def get_labels(document: Document, evaluator_name: str | None, kind: LabelKind) -> Any:
+    """Returns the relevance of a document, or the subtopics that it covers.
+
+    It is None if the evaluator has no such labels.
+    """
+    evaluation = document.evaluations.get(evaluator_name or "")
+    method = getattr(evaluation.answer, kind, None) if evaluation else None
+    return method() if callable(method) else None
+
+
+def find_labelers(queries: Iterable["Query"], kind: LabelKind) -> list[str]:
+    """Returns the evaluators that have such labels."""
+    return sorted(
+        {
+            name
+            for query in queries
+            for document in query.retrieved_docs.values()
+            for name in document.evaluations
+            if get_labels(document, name, kind) is not None
+        }
+    )
+
+
+def find_labeler(queries: Iterable["Query"], kind: LabelKind) -> str | None:
+    """Returns the only evaluator with such labels.
+
+    Raises:
+        ValueError: If there are several.
+    """
+    names = find_labelers(queries, kind)
+    if len(names) > 1:
+        raise ValueError(
+            f"Several evaluators have {kind} scores: {', '.join(names)}. Choose one with `retrieval_evaluator_name`."
+        )
+    return names[0] if names else None
 
 
 class Query(BaseModel):
@@ -93,17 +133,14 @@ class Query(BaseModel):
 
         Args:
             docs: The documents, or pairs of a document and its score. Without scores, the documents must be in the
-                order of the ranking, and the score of the document at position n is 1/n.
+                order of the ranking.
             agent: The agent that retrieved the documents. Required if there are scores.
             force: Whether to replace the text and the metadata of the stored documents.
         """
-        for position, item in enumerate(docs, start=1):
-            if isinstance(item, tuple):
-                if agent is None:
-                    raise ValueError("Documents with scores need the name of the agent that retrieved them.")
-                doc, score = item
-            else:
-                doc, score = item, 1 / position
+        for item in docs:
+            doc, score = item if isinstance(item, tuple) else (item, None)
+            if score is not None and agent is None:
+                raise ValueError("Documents with scores need the name of the agent that retrieved them.")
             self.add_retrieved_doc(doc, score=score, agent=agent, force=force)
 
     def add_retrieved_doc(
@@ -118,7 +155,7 @@ class Query(BaseModel):
 
         Args:
             doc: The document.
-            score: The score of the document from the agent.
+            score: The score of the document from the agent. The score of the n-th document without one is 1/n.
             agent: The agent that retrieved the document.
             force: Whether to replace the text and the metadata of the stored document. The new document starts
                 without evaluations and keeps the scores of all agents. An equal document keeps its evaluations.
@@ -138,6 +175,9 @@ class Query(BaseModel):
             )
         stored.retrieved_by.update(doc.retrieved_by)
         if agent is not None:
+            if score is None:
+                rank = 1 + sum(agent in document.retrieved_by for document in self.retrieved_docs.values())
+                score = stored.retrieved_by.get(agent, 1 / rank)
             stored.add_retrieved_by(agent, score, force, exist_ok)
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:
@@ -264,49 +304,22 @@ class Query(BaseModel):
 
         Args:
             relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
-            retrieval_evaluator_name: The retrieval evaluator to use. By default, any evaluator is used.
+            retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
         """
+        evaluator_name = retrieval_evaluator_name or find_labeler([self], "relevance")
         qrels: dict[str, float] = {}
-        if len(self.retrieved_docs) == 0:
-            logger.warning(f"Query {self.qid} does not have any retrieved documents. Returning empty qrels.")
-        docs_without_relevance = 0
         for did, document in self.retrieved_docs.items():
-            if retrieval_evaluator_name is None:
-                for key, value in document.evaluations.items():
-                    if not value.failed:
-                        retrieval_evaluator_name = key
-                        break
-                if retrieval_evaluator_name is None:
-                    logger.warning("No valid retrieval evaluator result found.")
-                    docs_without_relevance += 1
-                    continue
-                logger.info(f"No retrieval evaluator name provided. Using {retrieval_evaluator_name}.")
-            evaluation = document.evaluations.get(retrieval_evaluator_name)
-            if evaluation is None or evaluation.failed:
-                logger.warning(
-                    f"Document {did} in query {self.qid} does not have an evaluation from {retrieval_evaluator_name}."
-                )
-                docs_without_relevance += 1
-                continue
-            answer = evaluation.answer
-            if not isinstance(answer, GradedJudgment) or not callable(answer.relevance):
-                logger.warning(f"Evaluation {answer} does not contribute a relevance label.")
-                docs_without_relevance += 1
-                continue
-            score = answer.relevance()
-            if not isinstance(score, (int, float)):
-                logger.warning(f"Relevance {score} is not an integer or a float.")
-                docs_without_relevance += 1
-                continue
-
-            # Relevance labels must be integers: pytrec_eval rejects float qrels. Halves round up,
-            # as round() sends 0.5 to 0 but 1.5 to 2.
-            label = math.floor(score + 0.5)
-            qrels[did] = label if label >= relevance_threshold else 0
-        if docs_without_relevance > 0:
-            logger.warning(f"Query {self.qid} has {docs_without_relevance} documents without relevance.")
-        if docs_without_relevance == len(self.retrieved_docs):
-            logger.error(f"Query {self.qid} has no documents with relevance.")
+            score = get_labels(document, evaluator_name, "relevance")
+            if score is not None:
+                # Relevance labels must be integers: pytrec_eval rejects float qrels. Halves round up,
+                # as round() sends 0.5 to 0 but 1.5 to 2.
+                label = math.floor(score + 0.5)
+                qrels[did] = label if label >= relevance_threshold else 0
+        if missing := len(self.retrieved_docs) - len(qrels):
+            logger.warning(
+                f"Query {self.qid}: {missing} of {len(self.retrieved_docs)} documents do not have a score from "
+                f"{evaluator_name or 'a retrieval evaluator'}."
+            )
         return qrels
 
     def get_runs(self, agents: list[str] | None = None) -> dict[str, dict[str, dict[str, float]]]:

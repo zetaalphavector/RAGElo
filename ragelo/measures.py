@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -115,13 +114,18 @@ def calc_per_query(
     qrels: dict[str, dict[str, float]] | list[Qrel],
     run: dict[str, dict[str, float]] | list[ScoredDoc],
 ) -> dict[str, dict[str, float]]:
-    """Per-query scores as `{metric: {query_id: value}}`, covering only the queries in the run."""
+    """Returns the score of each query in the qrels, by measure.
+
+    A query without documents in the run counts as 0.
+    """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
-    scores: dict[str, dict[str, float]] = defaultdict(dict)
+    qids = sorted(qrels if isinstance(qrels, dict) else {qrel.query_id for qrel in qrels})
+    scores = {str(measure): dict.fromkeys(qids, 0.0) for measure in measures}
     for metric in ir_measures.iter_calc(measures, qrels, run):
-        scores[str(metric.measure)][metric.query_id] = metric.value
-    return dict(scores)
+        if metric.query_id in qids:
+            scores[str(metric.measure)][metric.query_id] = metric.value
+    return scores
 
 
 def paired_permutation_pvalue(deltas: Sequence[float], n_permutations: int = 10_000, seed: int = 42) -> float:
@@ -132,7 +136,7 @@ def paired_permutation_pvalue(deltas: Sequence[float], n_permutations: int = 10_
     observed = abs(values.mean())
     signs = np.random.default_rng(seed).choice((-1.0, 1.0), size=(n_permutations, values.size))
     permuted = np.abs((signs * values).mean(axis=1))
-    return float((1 + (permuted >= observed).sum()) / (n_permutations + 1))
+    return float((1 + (permuted >= observed - 1e-9).sum()) / (n_permutations + 1))
 
 
 def is_coverage_measure(measure: Measure) -> bool:
