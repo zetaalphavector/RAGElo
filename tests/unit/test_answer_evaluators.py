@@ -264,6 +264,22 @@ class TestPairwiseAnswerEvaluator:
         evaluator.evaluate(query, answer_a="Brasília", answer_b="Rio de Janeiro")
         assert ("No relevant documents" in caplog.text) is include_raw_documents
 
+    def test_documents_that_the_judge_would_not_see_raise_an_error(self, llm_provider_mock):
+        sample = {"query": "Q", "answer_a": "A", "answer_b": "B", "retrieved_documents": ["Some text"]}
+        with pytest.raises(ValueError, match="include_raw_documents"):
+            get_answer_evaluator("pairwise", llm_provider_mock).evaluate(**sample)
+        llm_provider_mock.async_call_mocker.assert_not_called()
+
+        prompt = "{{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
+        for config in ({"include_raw_documents": True}, {"user_prompt": f"{prompt} {{{{ documents[0].text }}}}"}):
+            get_answer_evaluator("pairwise", llm_provider_mock, **config).evaluate(**sample)
+            assert "Some text" in llm_provider_mock.async_call_mocker.call_args.args[0].user_message
+
+    def test_the_default_custom_prompt_shows_the_documents(self, llm_provider_answer_mock):
+        evaluator = get_answer_evaluator("custom_prompt", llm_provider_answer_mock)
+        evaluator.evaluate("Q", answer="A", retrieved_documents=["Some text"])
+        assert "Some text" in llm_provider_answer_mock.async_call_mocker.call_args.args[0].user_message
+
 
 class TestCustomPromptEvaluator:
     def test_evaluate_single_answer(
@@ -368,19 +384,6 @@ class TestDomainExpertEvaluator:
 
 class TestFilterDocuments:
     """Tests for _filter_documents operator precedence and unbound variable fixes."""
-
-    def test_documents_in_neither_prompt(self, llm_provider_mock, experiment, pairwise_answer_eval_config):
-        """When neither prompt contains {{ documents }}, _filter_documents should return []."""
-        pairwise_answer_eval_config.system_prompt = "System prompt"
-        pairwise_answer_eval_config.user_prompt = (
-            "Query: {{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
-        )
-        evaluator = PairwiseAnswerEvaluator.from_config(
-            config=pairwise_answer_eval_config, llm_provider=llm_provider_mock
-        )
-        query = experiment["0"]
-        docs = evaluator._filter_documents(query)
-        assert docs == []
 
 
 class TestBidirectionalPairwise:
