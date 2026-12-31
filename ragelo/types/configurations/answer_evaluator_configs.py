@@ -27,12 +27,6 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
         default=False,
         description="Whether to include the text of the documents in the prompt.",
     )
-    factors: str | None = Field(
-        default=(
-            "the correctness, helpfulness, completeness, accuracy, depth, and level of detail of their responses"
-        ),
-        description="What the judge looks at to compare two answers. The rubric evaluators ignore it.",
-    )
     document_filter: Callable[[Document], bool] | None = Field(
         default=None,
         description="A function that takes a Document and returns whether to include it in the prompt.",
@@ -44,16 +38,7 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
             "By default, all documents are included."
         ),
     )
-
-
-class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
-    evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
-    n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
-    required_placeholders: ClassVar[set[str]] = {
-        "query.query",
-        "game.agent_a_answer.text",
-        "game.agent_b_answer.text",
-    }
+    required_placeholders: ClassVar[set[str]] = {"query.query"}
 
     @field_validator("user_prompt", mode="after")
     def validate_user_prompt(cls, prompt: Template) -> Template:
@@ -62,6 +47,22 @@ class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
         if missing:
             raise ValueError(f"The user prompt is missing placeholders: {', '.join(missing)}")
         return prompt
+
+
+class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
+    evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
+    n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
+    factors: str | None = Field(
+        default=(
+            "the correctness, helpfulness, completeness, accuracy, depth, and level of detail of their responses"
+        ),
+        description="What the judge looks at to compare two answers. The rubric evaluators ignore it.",
+    )
+    required_placeholders: ClassVar[set[str]] = {
+        "query.query",
+        "game.agent_a_answer.text",
+        "game.agent_b_answer.text",
+    }
 
 
 class ChatPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
@@ -118,14 +119,7 @@ class CustomPromptAnswerEvaluatorConfig(BaseAnswerEvaluatorConfig):
         ),
     )
 
-    @field_validator("user_prompt", mode="after")
-    def validate_user_prompt(cls, prompt: Template) -> Template:
-        placeholders = get_placeholders(prompt)
-        required = {"query.query", "answer.text"}
-        missing = sorted(required - placeholders)
-        if missing:
-            raise ValueError(f"The user prompt is missing placeholders: {', '.join(missing)}")
-        return prompt
+    required_placeholders: ClassVar[set[str]] = {"query.query", "answer.text"}
 
 
 class PairwiseDomainExpertEvaluatorConfig(PairwiseEvaluatorConfig):
@@ -137,7 +131,7 @@ class PairwiseDomainExpertEvaluatorConfig(PairwiseEvaluatorConfig):
     )
 
 
-class RubricEvaluatorConfigBase(RubricConfigMixin, PairwiseDomainExpertEvaluatorConfig):
+class RubricEvaluatorConfigBase(RubricConfigMixin, BaseAnswerEvaluatorConfig):
     evidence_recall: bool = Field(
         default=False, description="Add a criterion for how much of the evidence is in the answer."
     )
@@ -164,7 +158,7 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, PairwiseDomainExpertEvaluator
     )
 
 
-class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase):
+class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase, PairwiseEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.RUBRIC_PAIRWISE
     llm_response_schema: type[BaseModel] | None = Field(
         default=RubricAnswerFormat,

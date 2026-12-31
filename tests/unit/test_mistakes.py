@@ -90,3 +90,10 @@ def test_a_missing_name_in_a_prompt_warns_once(one_agent, llm_provider_mock, cap
 def test_options_next_to_a_config_raise(llm_provider_mock, create):
     with pytest.raises(ValueError, match="config"):
         create(llm_provider_mock)
+
+
+@pytest.mark.parametrize("option", [{"factors": "accuracy"}, {"n_games_per_query": 3}])
+@pytest.mark.parametrize("name", ["rubric_pointwise", "custom_prompt", "jev", "jev_rubric_pointwise"])
+def test_an_evaluator_of_one_answer_rejects_pairwise_options(llm_provider_mock, name, option):
+    with pytest.raises(TypeError, match=next(iter(option))):
+        get_answer_evaluator(name, llm_provider_mock, **option)
