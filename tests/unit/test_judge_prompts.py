@@ -105,7 +105,8 @@ def test_a_custom_prompt_shows_a_conversation(llm_provider_mock, conversations, 
 
 def answer_every_schema(prompt, schema):
     texts = ("reasoning", "agent_a_assessment", "agent_b_assessment", "winner_reasoning")
-    criterion = {**dict.fromkeys(texts, "text"), "fulfillment": True, "winner": "A"}
+    evidence = {"missing_evidence_doc_ids": [], "missing_evidence_snippets": []}
+    criterion = {**dict.fromkeys(texts, "text"), **evidence, "fulfillment": True, "winner": "A"}
     values = {
         field: [] if field in {"evaluations", "claims", "citations"} else criterion for field in schema.model_fields
     }
@@ -223,6 +224,28 @@ def test_every_part_of_a_prompt_is_sent_as_a_message():
         system,
         {"role": "user", "content": "u"},
     ]
+
+
+def test_the_documents_of_one_game_are_its_evidence(llm_provider_mock):
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
+    query = Query(qid="q", query="?", rubric=[Criterion(criterion_name="one", short_question="?")])
+    options = {"include_evidence_in_evaluation": True, "rich_pairwise_output": False}
+    evaluator = get_answer_evaluator("rubric_pairwise", llm_provider_mock, **options)
+
+    evaluator.evaluate(query, answer_a="a", answer_b="b", retrieved_documents=["blue"])
+    assert "blue" in llm_provider_mock.async_call_mocker.call_args.args[0].system_prompt
+
+
+def test_the_metadata_of_one_evaluation_does_not_change_the_objects(llm_provider_mock):
+    llm_provider_mock.async_call_mocker.side_effect = answer_every_schema
+    query = Query(qid="q", query="?", rubric=[Criterion(criterion_name="one", short_question="?")])
+    document = Document(qid="q", did="d", text="blue", metadata={"old": 1})
+    answer = AgentAnswer(qid="q", agent="a", text="text", metadata={"old": 1})
+    evaluator = get_answer_evaluator("rubric_pointwise", llm_provider_mock, include_raw_documents=True)
+
+    new = {"new": 2}
+    evaluator.evaluate(query, answer, [document], document_metadata=[new], answer_metadata=new)
+    assert document.metadata == answer.metadata == {"old": 1}
 
 
 @pytest.mark.parametrize("option", ["citation_quality", "evidence_recall"])

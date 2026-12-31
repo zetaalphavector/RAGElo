@@ -10,6 +10,7 @@ from ragelo.types.configurations import EloAgentRankerConfig
 from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
 from ragelo.types.experiment import Experiment
 from ragelo.types.formats import LLMResponseType
+from ragelo.types.results import RetrievalEvaluatorResult
 
 
 class Judge(BaseLLMProvider):
@@ -263,10 +264,11 @@ class TestEloRanker:
         add_answers(experiment, "agent1")
 
         async def ask(qid, text):
+            old = RetrievalEvaluatorResult(qid="corpus", did="third", evaluator_name="old", exception="failed")
             documents = [
                 RetrievedDocument(did="second", text="two", score=0.5),
                 RetrievedDocument(did="first", text="one", score=0.8, metadata={"page": 1}),
-                Document(qid="corpus", did="third", text="three"),
+                Document(qid="corpus", did="third", text="three", retrieved_by={"other": 1}, evaluations={"old": old}),
                 "only a text",
             ]
             return "Text of new.", documents
@@ -279,7 +281,8 @@ class TestEloRanker:
         assert (run["second"], run["first"], len(run)) == (0.5, 0.8, 4)
         texts = {document.text: document for document in query.retrieved_docs.values()}
         assert {"three", "only a text"} <= texts.keys() and " " not in texts["only a text"].did
-        assert texts["three"].qid == query.qid
+        assert (texts["three"].qid, texts["three"].evaluations) == (query.qid, {})
+        assert texts["three"].retrieved_by.keys() == {"new"}
         document = query.retrieved_docs["first"]
         assert (document.text, document.metadata) == ("one", {"page": 1})
 

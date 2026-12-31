@@ -352,7 +352,9 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                     score = document.score
                     document = Document(qid=query.qid, **document.model_dump(exclude={"score"}))
                 elif isinstance(document, Document):
-                    document = document.model_copy(update={"qid": query.qid})
+                    if document.qid != query.qid:
+                        new_fields = {"qid": query.qid, "evaluations": {}, "retrieved_by": {}}
+                        document = document.model_copy(update=new_fields)
                 else:
                     did = hashlib.sha256(str(document).encode()).hexdigest()[:12]
                     document = Document(qid=query.qid, did=did, text=str(document))

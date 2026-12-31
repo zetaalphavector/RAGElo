@@ -102,7 +102,8 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         if retrieved_documents:
             documents = Document.assemble_documents(retrieved_documents, query.qid, document_metadata)
             has_evaluations = any(document.evaluation for document in documents.values())
-            has_checks = any(getattr(self.config, name, False) for name in ("citation_quality", "evidence_recall"))
+            options = ("citation_quality", "evidence_recall", "include_evidence_in_evaluation")
+            has_checks = any(getattr(self.config, name, False) for name in options)
             is_shown = self.config.user_prompt or self.config.include_raw_documents or has_evaluations or has_checks
             if not is_shown:
                 raise ValueError(

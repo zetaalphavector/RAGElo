@@ -119,6 +119,8 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
                     did = metadata[valid_id_fields[0]]
             did = did or "<no_did>"
             document = cls(qid=qid, did=did, text=document, retrieved_by=retrieved_by)
+        elif metadata:
+            document = document.model_copy(update={"metadata": dict(document.metadata or {})})
         document.add_metadata(metadata)
         return document
 
@@ -254,6 +256,8 @@ class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
         """Assembles an AgentAnswer object from a string or an AgentAnswer object."""
         if isinstance(answer, str):
             answer = cls(agent=agent, qid=qid, text=answer)
+        elif metadata:
+            answer = answer.model_copy(update={"metadata": dict(answer.metadata or {})})
         answer.add_metadata(metadata)
         return answer
 
