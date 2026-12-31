@@ -112,8 +112,8 @@ rubric rather than quietly generating one.
 
 Per-evaluable work that genuinely needs its own LLM calls has its own hook, `_augment_judgment`,
 reached only after the evaluable has been evaluated successfully. That is how the built-in
-evidence-recall and citation-quality criteria attach. Neither rubric evaluator overrides
-`_evaluate_pair`, so neither can bypass the judgment cache or swallow an exception.
+evidence-recall and citation-quality criteria attach. The base class reuses stored evaluations and
+handles errors for both rubric evaluators.
 
 ### The context of an answer is quoted, cut and appended in one place
 

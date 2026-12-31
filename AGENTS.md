@@ -66,7 +66,7 @@ BaseEvaluator (ragelo/evaluators/base_evaluator.py) — async-first, abstract
     Jev, JevPairwise, JevRubricPairwise, JevRubricPointwise
 ```
 
-All evaluations are **async**: `_evaluate_pair()` makes one evaluation and never raises an LLM error: the result contains it. `evaluate_experiment()` runs up to `n_processes` of them at the same time.
+All evaluations are **async**: `evaluate()` makes one evaluation and raises a `ValueError` if it fails. `evaluate_experiment()` runs up to `n_threads` evaluations at the same time and stores a failure as a result with its error in `exception`.
 
 ### LLM Providers
 
@@ -143,7 +143,7 @@ The codebase must read as if one person wrote it. **Find the existing pattern fi
 **Async patterns:**
 - A public method that calls an LLM or a retriever has two forms with the same arguments: `name` and `name_async`. The code is in the async one. `tests/unit/test_async_methods.py` lists the pairs.
 - Sync wrappers use `call_async_fn()` from `ragelo/utils.py` — never call `asyncio.run()` directly.
-- Bounded concurrency via `asyncio.Semaphore` with `n_processes`.
+- Bounded concurrency via `asyncio.Semaphore` with `n_threads`.
 
 ### The Chameleon Principle
 
@@ -241,7 +241,7 @@ class MyEvaluator(BaseRetrievalEvaluator):
 | `_build_message()` | You need to inject extra context into templates (e.g., config fields) |
 | `_process_answer()` | You need post-processing of LLM output (e.g., aggregation, score normalization) |
 | `answer_format` | You use a custom answer format |
-| `_evaluate_pair()` | Almost never — the base class handles LLM calls, caching, and error handling |
+| `_evaluate_prompts()` | Almost never. The base class handles LLM calls, caching, and errors |
 
 For answer evaluators, the equivalent pairwise method is `_build_message_pairwise()`.
 
