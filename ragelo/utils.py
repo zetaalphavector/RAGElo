@@ -47,14 +47,16 @@ def read_csv(
             Every other column is metadata.
 
     Raises:
-        ValueError: If a column is missing, if a row and the header have different numbers of cells, or if the id of a document or the
-            name of an agent is empty.
+        ValueError: If a column is missing or there twice, if a row and the header have different numbers of cells, if
+            a quote is not closed, or if the id of a document or the name of an agent is empty.
     """
     csv.field_size_limit(2**31 - 1)
     result = []
     with open(file_path, encoding="utf-8-sig", newline="") as f:
-        reader = csv.DictReader(f)
+        reader = csv.DictReader(f, strict=True)
         header = reader.fieldnames or []
+        if repeated := {name for name in header if header.count(name) > 1}:
+            raise ValueError(f"{file_path} has several columns named {', '.join(sorted(repeated))}.")
         found = {}
         for key, names in columns.items():
             names = [names] if isinstance(names, str) else names
@@ -63,16 +65,20 @@ def read_csv(
                 raise ValueError(
                     f"{file_path} needs a column named {' or '.join(names)}. It has: {', '.join(header) or 'no columns'}."
                 )
-        for row in reader:
+        try:
+            rows = [(reader.line_num, row) for row in reader]
+        except csv.Error as error:
+            raise ValueError(f"Cannot read {file_path} after line {reader.line_num}: {error}") from error
+        for line, row in rows:
             values = {key: None if name is None else (row[name] or "").strip() for key, name in found.items()}
             if None in row or None in row.values():
                 raise ValueError(
-                    f"Line {reader.line_num} of {file_path} does not have the same number of cells as the header. A text "
+                    f"Line {line} of {file_path} does not have the same number of cells as the header. A text "
                     "with a comma needs quotes around it."
                 )
             for key in ("did", "agent"):
                 if values.get(key) == "" and key not in optional:
-                    raise ValueError(f"Line {reader.line_num} of {file_path} has no value for {found[key]}.")
+                    raise ValueError(f"Line {line} of {file_path} has no value for {found[key]}.")
             result.append((values, {name: value for name, value in row.items() if name not in found.values()}))
     return result
 

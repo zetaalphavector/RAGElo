@@ -167,7 +167,12 @@ class JevRubricPairwiseEvaluator(JevRubricEvaluatorMixin, RubricPairwiseEvaluato
                 "winner_reasoning": JEV_REASONING,
                 "winner": answer.label,
             }
-        return super()._process_answer(
+        processed = super()._process_answer(
             LLMResponseType(raw_answer=llm_response.raw_answer, parsed_answer=self._rubric_schema(query)(**verdicts)),
             query,
         )
+        for criterion_evaluation in processed.parsed_answer.criteria:
+            criterion_evaluation.confidence = self._jev_answer(
+                llm_response, criterion_evaluation.criterion.criterion_name
+            ).confidence
+        return processed

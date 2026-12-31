@@ -42,10 +42,14 @@ def run_all(config: CLIConfig):
     )
     ranker = get_agent_ranker("elo", evaluator_name="pairwise", **config_kwargs(EloAgentRankerConfig, kwargs))
 
-    retrieval_evaluator.evaluate_experiment(experiment)
-    answers_evaluator.evaluate_experiment(experiment)
+    failures = [
+        *retrieval_evaluator.evaluate_experiment(experiment),
+        *answers_evaluator.evaluate_experiment(experiment),
+    ]
     ranker.run(experiment=experiment)
     experiment.save()
+    if failures:
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":

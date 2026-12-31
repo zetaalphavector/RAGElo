@@ -515,6 +515,22 @@ class TestJevBatching:
         assert [result.answer.score for result in call_async_fn(cancel_the_first)] == [0.2, 1.0]
         assert "p=0.9" not in str(requests)
 
+    @pytest.mark.parametrize("batch_size", [1, 2])
+    def test_a_failed_request_for_one_document_is_not_repeated(self, batch_size):
+        requests = []
+
+        def refuse(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(400, json={"detail": "refused"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
+        config = VercelJevConfiguration(api_key=SecretStr("k"), batch_size=batch_size)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=VercelJevProvider(config, client=client))
+
+        with pytest.warns(UserWarning):
+            evaluator.evaluate_all_evaluables(self.query("q", [0.9]))
+        assert len(requests) == 1
+
     def test_a_batch_size_of_one_asks_every_document_alone(self):
         requests: list[dict[str, Any]] = []
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_threads=3)
@@ -574,7 +590,8 @@ class TestJevAnswerBatching:
             a = quality(state, "Agent A's Answer]" if rubric_game else "Assistant A]")
             b = quality(state, "Agent B's Answer]" if rubric_game else "Assistant B]")
             winner = "A" if a > b else "B" if b > a else "C"
-            return {"type": "choice", "choice": winner, "probabilities": {w: float(w == winner) for w in "ABC"}}
+            probabilities = {w: float(w == winner) for w in "ABC"}
+            return {"type": "choice", "choice": winner, "probabilities": probabilities, "confidence": 0.35}
 
         def handler(request: httpx.Request) -> httpx.Response:
             body = json.loads(request.content)
@@ -661,3 +678,12 @@ class TestJevAnswerBatching:
             for game in experiment["q"].pairwise_games.values()
         }
         assert winners == {("fair", "good"): "B", ("fair", "poor"): "A", ("good", "poor"): "A"}
+
+    def test_the_confidence_of_jev_is_kept(self):
+        experiment = self.experiment()
+        experiment["q"].rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider([]))
+        evaluator.evaluate_experiment(experiment)
+
+        games = experiment["q"].pairwise_games.values()
+        assert {game.evaluations["jev_rubric_pairwise"].answer.mean_confidence for game in games} == {0.35}

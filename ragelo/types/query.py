@@ -8,7 +8,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, PrivateAttr, field_validator, model_validator
 
-from ragelo.types.answer_formats import Criterion
+from ragelo.types.answer_formats import Criterion, CriterionEvaluationPointwise, RubricCoverageAnswerFormat
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.results import EvaluatorResult, get_game_id
 from ragelo.utils import to_saved_form
@@ -30,12 +30,14 @@ def choose_score(score: float | None, used_scores: set[float]) -> float:
     return score
 
 
-def get_labels(document: Document, evaluator_name: str | None, kind: LabelKind) -> Any:
+def get_labels(query: "Query", document: Document, evaluator_name: str | None, kind: LabelKind) -> Any:
     """Returns the relevance of a document, or the subtopics that it covers.
 
-    It is None if the evaluator has no such labels.
+    It is None if the evaluator has no such labels, or if they were made with an older rubric of the query.
     """
     evaluation = document.evaluations.get(evaluator_name or "")
+    if evaluation and query._has_other_criteria(evaluation):
+        return None
     method = getattr(evaluation.answer, kind, None) if evaluation else None
     return method() if callable(method) else None
 
@@ -48,7 +50,7 @@ def find_labelers(queries: Iterable["Query"], kind: LabelKind) -> list[str]:
             for query in queries
             for document in query.retrieved_docs.values()
             for name in document.evaluations
-            if get_labels(document, name, kind) is not None
+            if get_labels(query, document, name, kind) is not None
         }
     )
 
@@ -167,6 +169,12 @@ class Query(BaseModel):
             if score is not None and agent is None:
                 raise ValueError("Documents with scores need the name of the agent that retrieved them.")
             self.add_retrieved_doc(doc, score=score, agent=agent, force=force)
+        unscored = [item.did for item in docs if isinstance(item, Document)]
+        if agent and unscored != sorted(unscored, key=lambda did: -self.retrieved_docs[did].retrieved_by[agent]):
+            logger.warning(
+                f"Query {self.qid} already has another ranking from agent {agent}. The new order is ignored. Use "
+                "add_ranking(..., force=True) to replace the old one."
+            )
 
     def add_retrieved_doc(
         self,
@@ -228,7 +236,7 @@ class Query(BaseModel):
         Args:
             agent: The agent that retrieved the documents.
             documents: All the documents of the agent. Without scores, the best one must come first.
-            scores: The score of each document.
+            scores: The score of each document. A new document never gets a higher score than the ones before it.
             force: Whether to replace the ranking that the agent already has.
 
         Returns:
@@ -246,13 +254,15 @@ class Query(BaseModel):
         elif [document.did for document in ranked] != [document.did for document in documents[: len(ranked)]]:
             return False
         used_scores = self.__get_scores(agent)
+        last_score = min(used_scores, default=math.inf)
         new_scores: Sequence[float | None] = scores or [None] * len(documents)
         for document, score in zip(documents, new_scores):
             self.add_retrieved_doc(document, exist_ok=True)
             stored = self.retrieved_docs[document.did]
             if agent not in stored.retrieved_by:
-                stored.retrieved_by[agent] = choose_score(score, used_scores)
-                used_scores.add(stored.retrieved_by[agent])
+                last_score = choose_score(None if score is None else min(score, last_score), used_scores)
+                stored.retrieved_by[agent] = last_score
+                used_scores.add(last_score)
         return True
 
     def add_agent_answer(self, answer: AgentAnswer, force: bool = False, exist_ok: bool = False) -> bool:
@@ -382,7 +392,7 @@ class Query(BaseModel):
         evaluator_name = retrieval_evaluator_name or find_labeler([self], "relevance")
         qrels: dict[str, float] = {}
         for did, document in self.retrieved_docs.items():
-            score = get_labels(document, evaluator_name, "relevance")
+            score = get_labels(self, document, evaluator_name, "relevance")
             if score is not None:
                 # Relevance labels must be integers: pytrec_eval rejects float qrels. Halves round up,
                 # as round() sends 0.5 to 0 but 1.5 to 2.
@@ -393,7 +403,10 @@ class Query(BaseModel):
 
     def _has_other_criteria(self, evaluation: EvaluatorResult) -> bool:
         """Returns whether an evaluation was made with another rubric."""
-        criteria = [item.criterion for item in getattr(evaluation.answer, "criteria", [])]
+        if not isinstance(evaluation.answer, RubricCoverageAnswerFormat):
+            return False
+        items = [item for item in evaluation.answer.criteria if isinstance(item, CriterionEvaluationPointwise)]
+        criteria = [item.criterion for item in items]
         return (
             bool(criteria)
             and Query(qid=self.qid, query="", rubric=criteria).rubric_fingerprint != self.rubric_fingerprint
@@ -402,9 +415,18 @@ class Query(BaseModel):
     def _warn_about_missing_labels(self, n_labels: int, evaluator_name: str | None) -> None:
         if missing := len(self.retrieved_docs) - n_labels:
             logger.warning(
-                f"Query {self.qid}: {missing} of {len(self.retrieved_docs)} documents do not have a score from "
+                f"Query {self.qid}: {missing} of {len(self.retrieved_docs)} documents do not have a current score from "
                 f"{evaluator_name or 'a retrieval evaluator'}."
+                + (" The rubric has changed. Run the evaluator again." if self._has_outdated_evaluations() else "")
             )
+
+    def _has_outdated_evaluations(self) -> bool:
+        """Returns whether a document was evaluated with another rubric."""
+        return any(
+            self._has_other_criteria(evaluation)
+            for document in self.retrieved_docs.values()
+            for evaluation in document.evaluations.values()
+        )
 
     def get_runs(self, agents: list[str] | None = None) -> dict[str, dict[str, dict[str, float]]]:
         """Returns the score of each document, by agent.

@@ -435,3 +435,18 @@ def test_force_only_replaces_the_evaluations_of_the_chosen_evaluator(mock_llm_pr
     result = runner.invoke(app, [*command, *options], env={"OPENAI_API_KEY": "key"})
     assert result.exit_code == 0, result.output
     assert (tmp_path / "data" / "out_results.jsonl").read_text().count('"evaluator_name":"reasoner"') == 12
+
+
+@pytest.mark.parametrize("command", [["retrieval-evaluator", "reasoner"], ["answer-evaluator", "pairwise"]])
+def test_the_exit_code_shows_failed_evaluations(mock_llm_provider_factory, monkeypatch, tmp_path, command):
+    async def fail(self, input, response_schema=None):
+        raise RuntimeError("401 invalid key")
+
+    monkeypatch.setattr(LLMProviderFactory.registry["openai"], "call_async", fail)
+    shutil.copytree("tests/data", tmp_path / "data")
+    options = ["--data-dir", str(tmp_path / "data"), "--output-file", "out.json"]
+
+    result = runner.invoke(app, [*command, *options], env={"OPENAI_API_KEY": "key"})
+
+    assert result.exit_code == 1 and isinstance(result.exception, SystemExit)
+    assert "401 invalid key" in (tmp_path / "data" / "out_results.jsonl").read_text()

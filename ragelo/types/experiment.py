@@ -4,6 +4,7 @@ import asyncio
 import csv
 import json
 import logging
+import os
 import re
 import warnings
 from collections import defaultdict
@@ -106,7 +107,7 @@ class Experiment:
 
         self.experiment_name = experiment_name
         self.queries: dict[str, Query] = {}
-        self.__saved_results: dict[int, EvaluatorResult] = {}
+        self.__saved_results: dict[int, EvaluatorResult | EloTournamentResult] = {}
         self.elo_tournaments: list[EloTournamentResult] = []
         self.rich_print = rich_print
         self.save_on_disk = save_on_disk
@@ -319,11 +320,14 @@ class Experiment:
             for future in asyncio.as_completed(tasks):
                 query, name, result = await future
                 pbar.update()
-                if isinstance(result, Exception):
-                    failures.append((query.qid, name, result))
-                    logger.error(f"Retriever {name} failed for query {query.qid}: {result}")
+                try:
+                    if isinstance(result, Exception):
+                        raise result
+                    self.__add_run(query, name, result)
+                except Exception as failure:  # noqa: BLE001 - collected and re-raised as one RuntimeError
+                    failures.append((query.qid, name, failure))
+                    logger.error(f"Retriever {name} failed for query {query.qid}: {failure}")
                     continue
-                self.__add_run(query, name, result)
                 self.save()
         finally:
             pbar.close()
@@ -439,6 +443,8 @@ class Experiment:
             if should_save:
                 self.__save_new_results(self)
             self.elo_tournaments.append(evaluation)
+            if should_save:
+                self.__save_new_results(self)
             added = True
         elif eval_tuple is None:
             raise ValueError("eval_tuple is required when evaluation is not an EloTournamentResult")
@@ -454,8 +460,6 @@ class Experiment:
                 self.__save_new_results([self.queries[qid]])
         if not added:
             return
-        if should_save and isinstance(evaluation, EloTournamentResult):
-            self.save_result(evaluation)
         if should_print is None:
             should_print = self.show_results
         if should_print:
@@ -578,7 +582,11 @@ class Experiment:
             raise ValueError(
                 f"No document has {kind} scores from {retrieval_evaluator_name or 'a retrieval evaluator'}. "
                 f"Evaluators with such scores: {', '.join(find_labelers(self, kind)) or 'none'}."
+                + (" The rubric has changed. Run the evaluator again." if self.__has_outdated_evaluations() else "")
             )
+
+    def __has_outdated_evaluations(self) -> bool:
+        return any(query._has_outdated_evaluations() for query in self)
 
     def get_rubric_qrels(
         self,
@@ -602,12 +610,11 @@ class Experiment:
             covered = {
                 did: names
                 for did, document in query.retrieved_docs.items()
-                if (names := get_labels(document, evaluator_name, "subtopics")) is not None
-                and not query._has_other_criteria(document.evaluations[evaluator_name or ""])
+                if (names := get_labels(query, document, evaluator_name, "subtopics")) is not None
             }
+            query._warn_about_missing_labels(len(covered), evaluator_name)
             if not covered:
                 continue
-            query._warn_about_missing_labels(len(covered), evaluator_name)
             qrels += [make_qrel(qid, did, 1, subtopic=name) for did, names in covered.items() for name in names]
             missed = {criterion.criterion_name for criterion in query.rubric}.difference(*covered.values())
             qrels += [make_qrel(qid, f"{UNADDRESSED_DOC_PREFIX}{name}", 1, subtopic=name) for name in sorted(missed)]
@@ -721,6 +728,12 @@ class Experiment:
                 for result in evaluable.evaluations.values():
                     yield query, result
 
+    def __results(self, queries: Iterable[Query] | None = None) -> Iterator[EvaluatorResult | EloTournamentResult]:
+        """Yields the evaluations of the queries and all the Elo tournaments."""
+        for _, result in self.__evaluations(queries):
+            yield result
+        yield from self.elo_tournaments
+
     def get_results(self, output_path: str | Path | None = None) -> list[dict[str, Any]]:
         """Returns the evaluations as a table.
 
@@ -801,7 +814,7 @@ class Experiment:
             raise ValueError("Cannot save experiment without a save path")
         output_path = Path(output_path)
         if not (self.save_on_disk and self.save_path and output_path.resolve() == self.save_path.resolve()):
-            results = [*(result for _, result in self.__evaluations()), *self.elo_tournaments]
+            results = list(self.__results())
             lines = [f"{result.model_dump_json()}\n" for result in results]
             results_path = self.__get_results_path(output_path)
             if results_path.exists():
@@ -834,7 +847,7 @@ class Experiment:
 
     def __save_new_results(self, queries: Iterable[Query]) -> None:
         self.__remove_replaced_results(queries)
-        for _, result in self.__evaluations(queries):
+        for result in self.__results(queries):
             if id(result) not in self.__saved_results:
                 self.save_result(result)
                 self.__saved_results[id(result)] = result
@@ -873,7 +886,7 @@ class Experiment:
     @staticmethod
     def __write_file(path: Path, lines: Iterable[str]) -> None:
         """Replaces a file in one step."""
-        temp_path = path.with_name(f"{path.name}.tmp")
+        temp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         with temp_path.open("w", encoding="utf-8") as f:
             f.writelines(lines)
         temp_path.replace(path)
@@ -1169,7 +1182,7 @@ class Experiment:
                 force=True,
                 should_print=False,
             )
-        self.__saved_results = {id(result): result for _, result in self.__evaluations()}
+        self.__saved_results = {id(result): result for result in self.__results()}
         if self.save_on_disk and lines and not lines[-1].endswith("\n"):
             with cache_path.open("a", encoding="utf-8") as f:
                 f.write("\n")

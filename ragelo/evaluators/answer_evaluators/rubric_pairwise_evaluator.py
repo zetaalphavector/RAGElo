@@ -209,7 +209,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
                     score_b=response.get("score_b", 0.0),
                     loser_fix=response.get("loser_fix", ""),
                     failure_tags=response.get("failure_tags", []),
-                    confidence=response.get("confidence", 1.0),
+                    confidence=response.get("confidence"),
                     missing_evidence_doc_ids=response.get("missing_evidence_doc_ids", []),
                     missing_evidence_snippets=response.get("missing_evidence_snippets", []),
                 )

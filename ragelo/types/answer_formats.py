@@ -156,12 +156,11 @@ class PairwiseEvaluationAnswer(EvaluationAnswer):
         winner = max(probabilities, key=lambda label: probabilities[label])
         if probabilities.get("A") == probabilities.get("B") == probabilities[winner]:
             winner = "C"
-        confidences = [c for c in (self.confidence, other.confidence) if c is not None]
         return self.model_copy(
             update={
                 "winner": winner,
                 "probabilities": probabilities,
-                "confidence": sum(confidences) / len(confidences) if confidences else None,
+                "confidence": _mean([self.confidence, other.confidence]),
             }
         )
 
@@ -270,7 +269,10 @@ class CriterionEvaluation(BaseModel):
         description="Tags describing the loser's weaknesses (e.g. missing_evidence, unsupported_claim, "
         "incomplete_coverage, poor_synthesis, citation_error, verbosity_without_content).",
     )
-    confidence: float = Field(default=1.0, description="Judge's confidence in this criterion's verdict (0.0 to 1.0).")
+    confidence: float | None = Field(
+        default=None,
+        description="Judge's confidence in this criterion's verdict (0.0 to 1.0). It is None if the judge did not say it.",
+    )
     missing_evidence_doc_ids: list[str] = Field(default_factory=list, description="Document IDs the loser omitted.")
     missing_evidence_snippets: list[str] = Field(
         default_factory=list, description="Evidence snippets the loser missed."
@@ -304,7 +306,7 @@ class CriterionEvaluation(BaseModel):
                 "winner": merged_winner,
                 "score_a": (self.score_a + other.score_a) / 2.0,
                 "score_b": (self.score_b + other.score_b) / 2.0,
-                "confidence": (self.confidence + other.confidence) / 2.0,
+                "confidence": _mean([self.confidence, other.confidence]),
                 "failure_tags": _union_preserving_order(self.failure_tags, other.failure_tags),
                 "missing_evidence_doc_ids": _union_preserving_order(
                     self.missing_evidence_doc_ids, other.missing_evidence_doc_ids
@@ -314,6 +316,11 @@ class CriterionEvaluation(BaseModel):
                 ),
             }
         )
+
+
+def _mean(values: list[float | None]) -> float | None:
+    known_values = [value for value in values if value is not None]
+    return sum(known_values) / len(known_values) if known_values else None
 
 
 def _union_preserving_order(a: list[str], b: list[str]) -> list[str]:
@@ -425,10 +432,8 @@ class RubricAnswerFormat(EvaluationAnswer):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def mean_confidence(self) -> float:
-        if not self.criteria:
-            return 1.0
-        return sum(c.confidence for c in self.criteria) / len(self.criteria)
+    def mean_confidence(self) -> float | None:
+        return _mean([criterion.confidence for criterion in self.criteria])
 
     def __weight_of(self, winner: PairwiseCriterionWinner) -> float:
         return sum(c.criterion.effective_weight for c in self.criteria if c.winner == winner)

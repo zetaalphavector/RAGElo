@@ -138,6 +138,7 @@ def test_a_single_evaluation_uses_the_rubrics_of_the_evaluator(llm_provider_mock
         ("q0,x,one, two", "Line 2 .* number of cells"),
         ("q0,,text", "Line 2 .* no value for did"),
         ("q0,x", "Line 2 .* number of cells"),
+        ('q0,x,"one', "Cannot read .*documents.csv after line 1"),
     ],
 )
 def test_broken_rows_of_a_csv_file_are_refused(tmp_path, row, message):
@@ -149,6 +150,14 @@ def test_broken_rows_of_a_csv_file_are_refused(tmp_path, row, message):
         experiment.add_documents_from_csv(str(path))
 
     assert list(experiment["q0"].retrieved_docs) == ["d"]
+
+
+def test_two_columns_with_the_same_name_are_refused(tmp_path):
+    path = tmp_path / "documents.csv"
+    path.write_text("qid,did,document,document\nq0,z,one,two\n")
+
+    with pytest.raises(ValueError, match="several columns named document"):
+        build().add_documents_from_csv(str(path))
 
 
 def test_a_csv_cell_can_be_long(tmp_path):

@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from ragelo import Experiment, get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
+from ragelo.types.results import EloTournamentResult
 
 
 def build(path, name="saved", **options):
@@ -291,3 +292,35 @@ def test_an_edited_answer_is_used_in_the_games_after_reopening(tmp_path, llm_pro
     evaluator.evaluate_experiment(experiment)
 
     assert llm_provider_mock.async_call_mocker.call_count == 2 * calls
+
+
+def test_a_tournament_can_be_saved_later(tmp_path):
+    experiment = build(tmp_path / "one.json")
+    for should_save in (False, True):
+        tournament = EloTournamentResult(
+            agents=["a"],
+            scores={"a": 1000},
+            games_played={},
+            wins={},
+            loses={},
+            ties={},
+            std_dev={},
+            total_games=0,
+            total_tournaments=1,
+        )
+        experiment.add_evaluation(None, tournament, should_save=should_save, should_print=False)
+    experiment.save()
+
+    assert len(Experiment("saved", tmp_path / "one.json").elo_tournaments) == 2
+
+
+def test_two_processes_can_save_at_the_same_time(tmp_path):
+    code = (
+        "from ragelo import Experiment\n"
+        f"experiment = Experiment('saved', {str(tmp_path / 'one.json')!r})\n"
+        "for i in range(300): experiment.add_query('question', query_id=f'q{i}')\n"
+    )
+    processes = [subprocess.Popen([sys.executable, "-c", code]) for _ in range(2)]
+
+    assert [process.wait(timeout=60) for process in processes] == [0, 0]
+    assert not list(tmp_path.glob("*.tmp"))

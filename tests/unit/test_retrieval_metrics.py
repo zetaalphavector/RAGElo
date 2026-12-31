@@ -7,6 +7,7 @@ from ragelo import Criterion, Document, Experiment, RetrievedDocument
 from ragelo.measures import paired_permutation_pvalue
 from ragelo.types.answer_formats import (
     CriterionEvaluationPointwise,
+    EvaluationAnswer,
     RetrievalEvaluationAnswer,
     RubricCoverageAnswerFormat,
 )
@@ -115,10 +116,11 @@ def test_the_order_of_a_retriever_is_the_ranking(experiment, caplog):
 def test_a_conflict_adds_no_documents_of_a_retriever(experiment):
     experiment.add_retrieved_doc("Paris", "q0", "2", agent="a")
 
-    with pytest.raises(ValueError, match="document 2"):
-        experiment.run_retrievers({"b": ListRetriever(("1", "x", 2), ("2", "Lyon", 1))}, top_k=5)
+    retrievers = {"b": ListRetriever(("1", "x", 2), ("2", "Lyon", 1)), "c": ListRetriever(("3", "y", 1))}
+    with pytest.raises(RuntimeError, match="1 of 4 .*document 2"):
+        experiment.run_retrievers(retrievers, top_k=5)
 
-    assert "b" not in experiment["q0"].retrieval_systems
+    assert experiment["q0"].retrieval_systems == {"a", "c"}
 
 
 def test_a_run_file_decides_the_query_of_a_document(experiment, tmp_path):
@@ -143,7 +145,7 @@ def test_equal_scores_keep_the_order_of_the_retriever(experiment):
 
 
 def test_two_texts_with_the_same_id_are_refused(experiment):
-    with pytest.raises(ValueError, match="document chunk"):
+    with pytest.raises(RuntimeError, match="document chunk"):
         experiment.run_retrievers({"a": ListRetriever(("chunk", "one", 2), ("chunk", "two", 1))}, top_k=5)
 
 
@@ -212,9 +214,55 @@ def test_the_coverage_only_counts_the_current_rubric(experiment, caplog):
     query.rubric = new
 
     assert [(row.doc_id, row.iteration) for row in experiment.get_rubric_qrels()] == [("e", "new")]
-    assert "1 of 2 documents do not have a score" in caplog.text
+    assert "1 of 2 documents do not have a current score" in caplog.text
+    assert experiment.get_qrels()["q0"] == {"e": 1}
+
+    query.rubric = [Criterion(criterion_name="newest", short_question="?")]
+    for metric in ("StRecall@5", "P@1"):
+        caplog.clear()
+        with pytest.raises(ValueError, match="The rubric has changed"):
+            experiment.evaluate_retrieval([metric])
+        assert "Query q0: 2 of 2 documents" in caplog.text
+
+
+def test_a_custom_answer_can_have_subtopics(experiment):
+    class Facts(EvaluationAnswer):
+        criteria: list[str]
+
+        def subtopics(self):
+            return self.criteria
+
+    experiment["q0"].rubric = [Criterion(criterion_name="fact", short_question="?")]
+    experiment.add_retrieved_doc("Paris", "q0", "d", agent="a")
+    result = RetrievalEvaluatorResult(qid="q0", did="d", evaluator_name="facts", answer=Facts(criteria=["fact"]))
+    experiment.add_evaluation((experiment["q0"], experiment["q0"].retrieved_docs["d"]), result)
+
+    assert [(row.doc_id, row.iteration) for row in experiment.get_rubric_qrels()] == [("d", "fact")]
+
+
+def test_more_documents_stay_behind_the_saved_ones(experiment, tmp_path):
+    path = tmp_path / "run.txt"
+    texts = dict.fromkeys("abcd", "text")
+    for scores in ({"a": 0.8, "b": 0.7}, {"a": 0.95, "b": 0.9, "c": 0.85, "d": 0.6}):
+        path.write_text("".join(f"q0 Q0 {did} 0 {score} a\n" for did, score in scores.items()))
+        experiment.add_retrieved_docs_from_runfile(str(path), {did: f"{texts[did]} {did}" for did in scores})
+
+    run = experiment.get_runs()["a"]["q0"]
+    assert sorted(run, key=run.get, reverse=True) == ["a", "b", "c", "d"]
+    assert (run["a"], run["b"], run["d"]) == (0.8, 0.7, 0.6)
 
 
 def test_a_retriever_without_results_is_reported(experiment, caplog):
     experiment.run_retrievers({"empty": ListRetriever(), "full": ListRetriever(("x", "x", 1))}, top_k=1)
     assert "do not include empty," in caplog.text
+
+
+def test_a_new_order_without_scores_is_reported(experiment, caplog):
+    first, second, third = (Document(qid="q0", did=did, text=did) for did in "abc")
+    query = experiment["q0"]
+    for documents in ([first], [first, second], [third]):
+        query.add_retrieved_docs(documents, agent="a")
+    assert not caplog.records
+
+    query.add_retrieved_docs([second, first], agent="a")
+    assert "already has another ranking from agent a" in caplog.text

@@ -198,6 +198,10 @@ nothing for such a query, the query counts as 0. `evaluate_retrieval` does the s
   `answer_qid` loses one of the two columns.
 - **Queries without ids:** they are added again each time. A warning asks for ids.
 - **Forked processes:** the sync methods hang in a process made with `os.fork()`. The async methods work.
+- **Citation quality:** the judge sees the answer and the ids of the documents, but not their texts. It checks if there
+  is an excerpt, not if the excerpt is correct.
+- **Several processes:** only one process can use an experiment at a time. The last one that saves replaces the file, and
+  the queries, answers and rubrics of the others are lost.
 - **Overlapping runs:** if two runs of the same evaluator overlap, an item can be evaluated twice. The last evaluation
   is stored. Two rubric evaluators can also generate a rubric twice. Both use the first one.
 - **Retrievers without results:** a retriever that finds no documents for any query is not in the metrics. A warning is

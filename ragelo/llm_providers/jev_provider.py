@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -75,10 +76,11 @@ class JevProvider(BaseLLMProvider):
     ) -> None:
         """A merged request that fails, say for being too long, is asked again one prompt at a time."""
         prompts = [prompt for prompt, _ in waiting]
-        responses: Sequence[LLMResponseType[JevResponse] | BaseException]
-        try:
-            responses = await self.__ask_together(prompts)
-        except Exception:  # noqa: BLE001 - every prompt gets its own outcome below
+        responses: Sequence[LLMResponseType[JevResponse] | BaseException] = []
+        if len(prompts) > 1:
+            with contextlib.suppress(Exception):
+                responses = await self.__ask_together(prompts)
+        if not responses:
             responses = await asyncio.gather(
                 *(self._request(self._state(p), self._questions(p)) for p in prompts), return_exceptions=True
             )
@@ -91,8 +93,6 @@ class JevProvider(BaseLLMProvider):
                 future.set_result(response)
 
     async def __ask_together(self, prompts: list[LLMInputPrompt]) -> list[LLMResponseType[JevResponse]]:
-        if len(prompts) == 1:
-            return [await self._request(self._state(prompts[0]), self._questions(prompts[0]))]
         state = {f"item_{i}": self._state(prompt) for i, prompt in enumerate(prompts)}
         questions = {
             f"item_{i}__{name}": question

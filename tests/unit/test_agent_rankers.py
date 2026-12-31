@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 
 from ragelo import get_answer_evaluator, get_retrieval_evaluator
@@ -190,6 +192,45 @@ class TestEloRanker:
         assert judge.calls == 2 * len(experiment)
         evaluator.evaluate_experiment(experiment)
         assert judge.calls == 2 * len(experiment)
+
+    def test_single_games_of_different_evaluators_are_not_mixed(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2")
+        queries = list(experiment)
+        first = get_answer_evaluator("pairwise", Judge("agent1"), name="first")
+        second = get_answer_evaluator("pairwise", Judge("agent2"), name="second")
+
+        for query in queries[:2]:
+            elo_ranker.run_single_game(query, "agent1", "agent2", first)
+        assert elo_ranker.wins == {"agent1": 2}
+        elo_ranker.run_single_game(queries[0], "agent1", "agent2", second)
+        assert elo_ranker.wins == {"agent2": 1}
+
+        first.evaluate_experiment(experiment)
+        elo_ranker.config.evaluator_name = "first"
+        elo_ranker.run(experiment)
+        elo_ranker.run_single_game(queries[0], "agent1", "agent2", first)
+        assert elo_ranker.wins == {"agent1": len(experiment)}
+
+    def test_finished_games_survive_a_cancelled_run(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "new")
+        judge = Judge("new")
+        slow_query = next(iter(experiment)).query
+
+        class SlowJudge(Judge):
+            async def call_async(self, input, response_schema=None):
+                if slow_query in input.user_message:
+                    await asyncio.sleep(60)
+                return await judge.call_async(input, response_schema)
+
+        async def cancel():
+            evaluator = get_answer_evaluator("pairwise", SlowJudge(), n_threads=20)
+            await asyncio.wait_for(elo_ranker.add_agent_without_games_async(experiment, "new", evaluator), 0.3)
+
+        with pytest.raises(asyncio.TimeoutError):
+            asyncio.run(cancel())
+
+        evaluated = [game for query in experiment for game in query.pairwise_games.values() if game.evaluations]
+        assert len(evaluated) == len(experiment) - 1 > 0
 
     def test_the_ratings_come_from_the_current_games(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "agent2")

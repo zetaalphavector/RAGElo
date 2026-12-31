@@ -492,6 +492,7 @@ result = elo.run_single_game(
     agent_a="agent1",
     agent_b="agent2",
     answer_evaluator=answer_evaluator,
+    experiment=experiment,
 )
 print(elo.agents_scores)  # updated Elo ratings
 

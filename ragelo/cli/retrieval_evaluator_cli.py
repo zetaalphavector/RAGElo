@@ -45,8 +45,10 @@ def _evaluate_documents(
     experiment = open_experiment(config, with_answers=False)
     llm_provider = get_cli_llm_provider(config.llm_provider_name, config.model_dump())
     evaluator = get_retrieval_evaluator(config=config, llm_provider=llm_provider)
-    evaluator.evaluate_experiment(experiment)
+    failures = evaluator.evaluate_experiment(experiment)
     experiment.save()
+    if failures:
+        raise typer.Exit(1)
 
 
 if __name__ == "__main__":
