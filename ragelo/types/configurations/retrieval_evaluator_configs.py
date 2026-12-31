@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, field_validator
 from ragelo.types.configurations.base_configs import BaseConfig, BaseEvaluatorConfig
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.types import RetrievalEvaluatorTypes
-from ragelo.utils import get_placeholders_and_tags, string_to_template
+from ragelo.utils import get_placeholders, string_to_template
 
 
 class FewShotExample(BaseModel):
@@ -40,7 +40,7 @@ class BaseRetrievalEvaluatorConfig(BaseEvaluatorConfig):
             return prompt
         if isinstance(prompt, str):
             prompt = string_to_template(prompt)
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         if "query.query" not in placeholders:
             raise ValueError("The user prompt must contain a {{ query.query }} placeholder")
         if "document.text" not in placeholders:
@@ -132,7 +132,7 @@ class FewShotEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     def validate_few_shot_assistant_answer(cls, prompt: Template | None) -> Template | None:
         if prompt is None:
             return prompt
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         if "relevance" not in placeholders:
             raise ValueError("The few_shot_assistant_answer must contain a {{ relevance }} placeholder")
         return prompt

@@ -2,14 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import csv
-import re
 import threading
 import warnings
 from collections.abc import Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from textwrap import dedent
 from typing import Any
 
-from jinja2 import Template
+from jinja2 import Environment, Template, nodes
 from pydantic import BaseModel
 from tqdm import TqdmExperimentalWarning
 from tqdm.auto import tqdm
@@ -123,69 +122,15 @@ def with_guidelines(system_prompt: str | None, guidelines: str | None) -> str | 
     return f"{system_prompt}\n\n{block}" if system_prompt else block
 
 
-def get_placeholders_and_tags(template: Template) -> set[str]:
-    source = getattr(template, "_ragelo_source", None)
-    if source is None:
-        return set()
-
-    # Extract simple placeholders like {{ foo.bar }}
-    placeholders = {m.group(1) for m in re.finditer(r"{{\s*([a-zA-Z_][\w\.]*)\s*}}", source)}
-
-    # Extract variables mentioned inside Jinja tags, e.g. {% for x in items %}
-    # This needs to handle whitespace and trim markers ({%- ... -%}).
-    tag_bodies = re.findall(r"{%-?\s*(.*?)\s*-?%}", source, flags=re.DOTALL)
-
-    # Identify all identifier-like tokens inside the tag body, keeping dotted paths.
-    raw_idents: set[str] = set()
-    for body in tag_bodies:
-        for ident in re.findall(r"[a-zA-Z_][\w\.]*", body):
-            raw_idents.add(ident)
-
-    # Filter out Jinja keywords and control words; we only want variables.
-    jinja_keywords = {
-        # Control structures
-        "for",
-        "in",
-        "if",
-        "elif",
-        "else",
-        "endif",
-        "endfor",
-        "set",
-        "endset",
-        "with",
-        "endwith",
-        "block",
-        "endblock",
-        "filter",
-        "endfilter",
-        "macro",
-        "endmacro",
-        "call",
-        "endcall",
-        "autoescape",
-        "endautoescape",
-        "raw",
-        "endraw",
-        "do",
-        # Import/include
-        "include",
-        "from",
-        "import",
-        "as",
-        # Operators / tests
-        "and",
-        "or",
-        "not",
-        "is",
-        # Literals
-        "true",
-        "false",
-        "none",
-        # Misc common words in templates
-        "ignore",
-        "missing",
-    }
-    tag_variables = {i for i in raw_idents if i.lower() not in jinja_keywords}
-
-    return placeholders | tag_variables
+def get_placeholders(template: Template) -> set[str]:
+    """Returns the variables in a template, such as `query.query`."""
+    tree = Environment().parse(getattr(template, "_ragelo_source", ""))
+    placeholders = set()
+    for node in tree.find_all((nodes.Name, nodes.Getattr)):
+        attributes: list[str] = []
+        while isinstance(node, nodes.Getattr):
+            attributes.insert(0, node.attr)
+            node = node.node
+        if isinstance(node, nodes.Name):
+            placeholders.add(".".join([node.name, *attributes]))
+    return placeholders

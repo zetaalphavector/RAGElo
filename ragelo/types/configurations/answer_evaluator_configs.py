@@ -11,7 +11,7 @@ from ragelo.types.configurations.base_configs import BaseEvaluatorConfig
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.evaluables import Document
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import get_placeholders_and_tags
+from ragelo.utils import get_placeholders
 
 
 class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
@@ -59,7 +59,7 @@ class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
 
     @field_validator("user_prompt", mode="after")
     def validate_user_prompt(cls, prompt: Template) -> Template:
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         missing = sorted(cls.required_placeholders - placeholders)
         if missing:
             raise ValueError(f"The user prompt is missing placeholders: {', '.join(missing)}")
@@ -122,7 +122,7 @@ class CustomPromptAnswerEvaluatorConfig(BaseAnswerEvaluatorConfig):
 
     @field_validator("user_prompt", mode="after")
     def validate_user_prompt(cls, prompt: Template) -> Template:
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         required = {"query.query", "answer.text"}
         missing = sorted(required - placeholders)
         if missing:

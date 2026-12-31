@@ -5,7 +5,7 @@ from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from ragelo.types.results import EvaluationAnswer
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import get_placeholders_and_tags, string_to_template
+from ragelo.utils import get_placeholders, string_to_template
 
 
 class BaseConfig(BaseModel):
@@ -77,7 +77,7 @@ class BaseEvaluatorConfig(GuidelinesConfigMixin):
 
     @field_validator("user_prompt", mode="after")
     def validate_query_and_document_placeholders(cls, prompt: Template) -> Template:
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         if "query.query" not in placeholders:
             raise ValueError("The user prompt must contain a {{query.query}} placeholder")
         return prompt
