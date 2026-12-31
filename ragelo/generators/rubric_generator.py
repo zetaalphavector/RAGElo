@@ -209,6 +209,14 @@ def get_rubric_generator(
     config: RubricGeneratorConfig | None = None,
     **kwargs,
 ) -> RubricGenerator:
+    """Creates a rubric generator.
+
+    Args:
+        llm_provider: The LLM provider, or its name.
+        config: The options of the generator as one object. Use this or `kwargs`.
+        **kwargs: The options of the generator, such as `n_criteria`. If `llm_provider` is a name, also the options of
+            the provider, such as `model`.
+    """
     if isinstance(llm_provider, str):
         provider_kwargs, kwargs = split_llm_provider_kwargs(llm_provider, kwargs)
         llm_provider = get_llm_provider(llm_provider, **provider_kwargs)

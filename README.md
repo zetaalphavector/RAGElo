@@ -39,7 +39,7 @@ Environment variables and providers:
 
 ## 🚀 Library Quickstart
 
-To get started with RAGElo as a library, you can follow these steps to create an evaluator and use it to evaluate a retrieved document and an agent's answer. `evaluate()` evaluates a single document or agent's answer, and `evaluate_experiment()` evaluates a full experiment. 
+To get started with RAGElo as a library, you can follow these steps to create an evaluator and use it to evaluate a retrieved document and an agent's answer. `evaluate()` evaluates a single document or agent's answer and returns the result, without storing it. `evaluate_experiment()` evaluates a full experiment and stores the results in it. 
 
 The following example uses the `RDNAM` retrieval evaluator. It is based on the paper of [Thomas et al. (2023)](https://arxiv.org/abs/2309.10621):
 
@@ -92,9 +92,7 @@ The command `ragelo describe-evaluators` prints the same tables.
 If your queries arrive one at a time, you can evaluate the documents and answers of one query without an experiment:
 
 ```python
-from ragelo import get_retrieval_evaluator, get_answer_evaluator
-from ragelo.types.query import Query
-from ragelo.types.evaluables import Document, AgentAnswer
+from ragelo import AgentAnswer, Document, Query, get_retrieval_evaluator
 
 query = Query(qid="q0", query="What is the capital of Brazil?")
 query.add_retrieved_doc(Document(qid="q0", did="d0", text="Brasília is the capital of Brazil."))
@@ -166,6 +164,8 @@ elo_ranker.run(experiment)
 ```
 
 The experiment is saved to `ragelo_cache/<experiment_name>.json`, and its evaluations to `ragelo_cache/<experiment_name>_results.jsonl`.
+
+The pairwise evaluators make two LLM calls for each game, one for each order of the answers. The judge may prefer the first answer, and the second call corrects for that.
 
 If you run an evaluator again, RAGElo reuses the stored evaluations while the prompts, the model and the rubric stay the same. Use `force=True` to evaluate everything again. Evaluations from versions before 0.8.0 are always reused, unless you use `force=True`.
 
@@ -261,13 +261,10 @@ The rubric is stored in `query.rubric` and saved with the experiment. All the ru
 
 #### Showing the context of an answer
 
-The judge sees only the question and the answer by default. It can also see the context: the documents supplied with the question, the tool calls of each agent, and the files that each agent wrote.
+By default, the judge sees the question, the answer, and the tool calls and files of the answer. It can also see the documents supplied with the question.
 
 ```python
-from ragelo import get_answer_evaluator
-from ragelo.types.answer_formats import Criterion
-from ragelo.types.evaluables import AgentAnswer, Document, ToolCall
-from ragelo.types.query import Query
+from ragelo import AgentAnswer, Criterion, Document, Query, ToolCall, get_answer_evaluator
 
 query = Query(
     qid="q0",
@@ -289,7 +286,7 @@ result = evaluator.evaluate(query, answer)
 
 - **Documents:** set `include_raw_documents=True` to show the documents of the query. `document_filter` and `document_relevance_threshold` still apply. If two documents have the same id, only one is shown.
 - **Tool calls and files:** the judge sees them when the answer has them. Use `None` if you did not record them. Use `[]` if there were none.
-- **Other evaluators:** all the pairwise evaluators show the tool calls and the files too. With `custom_prompt`, add them to your prompt, for example with `{{ answer.tool_calls }}` and `{{ answer.files }}`.
+- **Other evaluators:** all the pairwise evaluators show the tool calls and the files too. With `custom_prompt`, add them to your prompt, for example with `{{ answer.tool_calls }}` and `{{ answer.files }}`. RAGElo logs a warning if an answer has them and the prompt does not use them.
 - **Long text:** RAGElo cuts it and tells the judge. Documents, tool calls and files can each have 60,000 characters. Change this with `max_context_chars`. Headings are not counted.
 - **Agent names:** RAGElo does not show them. If your own texts contain a name, the judge can see it. A conversation shows the sender of each message.
 - **Jev:** its rubric evaluators show the context, but not the rules that explain it. `jev` does not show tool calls and files.
@@ -383,9 +380,7 @@ The LLM finds the claims and the citations in the answer. RAGElo then calculates
 The evaluators `pairwise`, `domain_expert`, `custom_pairwise` and `rubric_pairwise` can also compare conversations. Pass a list of `ChatMessage` objects as the `conversation` of an answer:
 
 ```python
-from ragelo import get_answer_evaluator
-from ragelo.types.evaluables import AgentAnswer, ChatMessage, PairwiseGame
-from ragelo.types.query import Query
+from ragelo import AgentAnswer, ChatMessage, Query, get_answer_evaluator
 
 query = Query(qid="q0", query="What is the capital of Brazil?")
 
@@ -517,8 +512,7 @@ You can write your own prompts and use metadata in them:
 
 ```python
 from pydantic import Field
-from ragelo import get_retrieval_evaluator
-from ragelo.types import EvaluationAnswer
+from ragelo import EvaluationAnswer, get_retrieval_evaluator
 
 system_prompt = """You are a helpful assistant for evaluating the relevance of a retrieved document to a user query.
 You should pay extra attention to how **recent** a document is. A document older than 5 years is considered outdated.

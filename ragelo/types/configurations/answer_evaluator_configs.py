@@ -60,7 +60,11 @@ class ContextConfigMixin(BaseConfig):
 
 class PairwiseEvaluatorConfig(ContextConfigMixin, BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
-    n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
+    n_games_per_query: int = Field(
+        default=100,
+        description="The maximum number of games for each query. Each game needs two LLM calls, one for each order of "
+        "the answers.",
+    )
     factors: str | None = Field(
         default=(
             "the correctness, helpfulness, completeness, accuracy, depth, and level of detail of their responses"

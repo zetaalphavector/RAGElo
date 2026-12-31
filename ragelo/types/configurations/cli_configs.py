@@ -109,7 +109,11 @@ class CLIConfig(BaseCLIConfig):
         "qid, agent, answer. Any additional columns will be considered as metadata.",
     )
 
-    n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
+    n_games_per_query: int = Field(
+        default=100,
+        description="The maximum number of games for each query. Each game needs two LLM calls, one for each order of "
+        "the answers.",
+    )
     initial_score: int = Field(default=1000, description="The initial Elo score for each agent")
     elo_k: int = Field(default=32, description="The K factor for the Elo ranking algorithm")
 

@@ -10,12 +10,15 @@ from ragelo.generators import RubricGenerator, get_rubric_generator
 from ragelo.llm_providers.base_llm_provider import get_llm_provider
 from ragelo.logger import configure_logging
 from ragelo.retrievers import FileRetriever, NamespacedRetriever, RetrievedDocument, Retriever, RunFile
-from ragelo.types import AgentAnswer, Document, Experiment, Query
+from ragelo.types import AgentAnswer, ChatMessage, Criterion, Document, EvaluationAnswer, Experiment, Query, ToolCall
 
 __all__ = [
     "AgentAnswer",
     "AnswerEvaluatorFactory",
+    "ChatMessage",
+    "Criterion",
     "Document",
+    "EvaluationAnswer",
     "Experiment",
     "FileRetriever",
     "NamespacedRetriever",
@@ -25,6 +28,7 @@ __all__ = [
     "Retriever",
     "RubricGenerator",
     "RunFile",
+    "ToolCall",
     "configure_logging",
     "describe_evaluators",
     "get_agent_ranker",

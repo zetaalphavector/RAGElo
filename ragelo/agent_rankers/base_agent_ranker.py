@@ -97,6 +97,13 @@ def get_agent_ranker(
     config: AgentRankerConfig | None = None,
     **kwargs,
 ) -> AgentRanker[Any]:
+    """Creates an agent ranker.
+
+    Args:
+        ranker_name: The name of the ranker, such as "elo". Defaults to the name in `config`.
+        config: The options of the ranker as one object. Use this or `kwargs`.
+        **kwargs: The options of the ranker, such as `tournaments`.
+    """
     if ranker_name is None:
         if config is None:
             raise ValueError("Either ranker_name or config should be provided")

@@ -18,7 +18,7 @@ from ragelo.types.configurations import (
     RubricGeneratorConfig,
     RubricPointwiseEvaluatorConfig,
 )
-from ragelo.types.evaluables import AgentAnswer
+from ragelo.types.evaluables import AgentAnswer, ToolCall
 from ragelo.types.query import Query
 from ragelo.utils import warn_once
 
@@ -77,6 +77,32 @@ def test_agents_without_evaluated_games_are_named(one_agent, llm_provider_mock, 
     one_agent.add_agent_answer("Salvador.", "agent3", "q0")
     get_agent_ranker("elo").run(one_agent)
     assert "without evaluated games: agent3" in caplog.text
+
+
+def test_context_missing_from_the_prompt_is_reported(one_agent, llm_provider_mock, caplog):
+    one_agent["q0"].answers["agent1"].tool_calls = [ToolCall(name="search", input="Brazil", result="Brasília")]
+    prompt = "{{ query.query }} {{ answer.text }}"
+
+    get_answer_evaluator("custom_prompt", llm_provider_mock).evaluate_experiment(one_agent)
+    assert "does not show the tool_calls" in caplog.text
+    assert "does not show the documents" not in caplog.text
+
+    caplog.clear()
+    options = {"user_prompt": prompt + "{{ answer.tool_calls }}", "include_raw_documents": True, "force": True}
+    get_answer_evaluator("custom_prompt", llm_provider_mock, **options).evaluate_experiment(one_agent)
+    assert "does not show the tool_calls" not in caplog.text
+    assert "does not show the documents" in caplog.text
+
+
+@pytest.mark.parametrize("name", ["pairwise", "rubric_pairwise"])
+def test_the_built_in_prompts_show_the_documents(one_agent, llm_provider_mock, caplog, name):
+    one_agent.add_agent_answer("Rio.", "agent2", "q0")
+    one_agent["q0"].rubric = [Criterion(criterion_name="year", short_question="Is there a year?")]
+    evaluator = get_answer_evaluator(name, llm_provider_mock, include_raw_documents=True)
+    query = one_agent["q0"]
+    [prompt, _] = evaluator._build_prompts(query, query.add_pairwise_game("agent1", "agent2"))
+    assert "Brasília is the capital." in prompt.user_message
+    assert "does not show" not in caplog.text
 
 
 def test_the_ranker_reports_that_all_games_failed(one_agent, llm_provider_mock):

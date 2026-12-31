@@ -17,7 +17,7 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import BaseAnswerEvaluatorConfig
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
 from ragelo.types.types import AnswerEvaluatorTypes
-from ragelo.utils import call_async_fn, warn_once
+from ragelo.utils import call_async_fn, get_placeholders, warn_once
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +262,12 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         return list(query.answers.values())
 
     def _build_message(self, query: Query, answer: AgentAnswer) -> LLMInputPrompt:
+        for field in ("tool_calls", "files"):
+            if getattr(answer, field) and not self.__is_in_prompt(f"answer.{field}"):
+                warn_once(
+                    f"The {self.name} evaluator does not show the {field} of an answer to the judge, because its prompt "
+                    f"does not use `answer.{field}`."
+                )
         documents = self._filter_documents(query)
         context = {"query": query, "answer": answer, "documents": documents}
         user_message = self.user_prompt.render(**context)
@@ -292,6 +298,11 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
             or self.config.include_relevance_reasoning
         ):
             return []
+        if self.config.include_raw_documents and not self.__is_in_prompt("documents", "query.retrieved_docs"):
+            warn_once(
+                f"The {self.name} evaluator does not show the documents to the judge, because its prompt does not use "
+                "`documents`."
+            )
         documents = self._select_documents(query)
         if self.config.include_relevance_score and documents and not any(d.evaluation for d in documents):
             warn_once(
@@ -299,6 +310,10 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 "doesn't have a score. Run a retrieval evaluator first."
             )
         return documents
+
+    def __is_in_prompt(self, *names: str) -> bool:
+        prompts = [prompt for prompt in (self.system_prompt, self.user_prompt) if prompt]
+        return any(name in get_placeholders(prompt) for prompt in prompts for name in names)
 
     def _select_documents(self, query: Query) -> list[Document]:
         documents = []
