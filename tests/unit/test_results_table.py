@@ -1,5 +1,7 @@
 import csv
 
+import pytest
+
 from ragelo import Experiment
 from ragelo.types.answer_formats import (
     Criterion,
@@ -126,6 +128,21 @@ def test_a_reopened_experiment_has_the_same_table_and_tournaments(tmp_path):
 
     assert reopened.get_results() == experiment.get_results()
     assert reopened.elo_tournaments == [TOURNAMENT]
+
+
+def test_loading_from_a_wrong_path_raises_an_error_and_creates_nothing(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        Experiment.load("table", tmp_path / "missing.json")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_loading_with_a_wrong_name_raises_an_error_and_changes_nothing(tmp_path):
+    path = tmp_path / "table.json"
+    _build_experiment(save_path=path)
+    before = {file.name: file.read_text() for file in tmp_path.iterdir()}
+    with pytest.raises(ValueError, match="table"):
+        Experiment.load("other", path)
+    assert {file.name: file.read_text() for file in tmp_path.iterdir()} == before
 
 
 def test_an_experiment_in_memory_is_saved_to_a_path(tmp_path, caplog):

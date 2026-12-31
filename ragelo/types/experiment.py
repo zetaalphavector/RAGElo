@@ -11,6 +11,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from typing_extensions import Self
+
 from ragelo.measures import (
     UNADDRESSED_DOC_PREFIX,
     calc_aggregate,
@@ -62,8 +64,8 @@ class Experiment:
     def __init__(
         self,
         experiment_name: str,
-        save_path: str | None = None,
-        evaluations_cache_path: str | None = None,
+        save_path: str | Path | None = None,
+        evaluations_cache_path: str | Path | None = None,
         save_on_disk: bool = True,
         show_results: bool = False,
         rich_print: bool = True,
@@ -123,10 +125,10 @@ class Experiment:
                 self.evaluations_cache_path = self.save_path.with_name(f"{self.experiment_name}_results.jsonl")
             self.save_path.parent.mkdir(parents=True, exist_ok=True)
             self.save_path.touch()
-            self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
-            self.evaluations_cache_path.touch()
             if self.save_path.stat().st_size > 0:
                 self._load_from_cache(self.save_path)
+            self.evaluations_cache_path.parent.mkdir(parents=True, exist_ok=True)
+            self.evaluations_cache_path.touch()
         else:
             logger.info("No save path provided. Will not save the experiment to disk.")
 
@@ -1088,7 +1090,9 @@ class Experiment:
                 raise ValueError(f"Cache file {cache_path} is not a valid JSON file")
         read_experiment_name = data.get("experiment_name")
         if read_experiment_name and read_experiment_name != self.experiment_name:
-            logger.warning(f"Experiment name mismatch. Expected {self.experiment_name}. Found {read_experiment_name}")
+            raise ValueError(
+                f'The experiment in {cache_path} is named "{read_experiment_name}", not "{self.experiment_name}".'
+            )
 
         queries_data = data.get("queries", {})
         for qid, q_data in queries_data.items():
@@ -1184,5 +1188,13 @@ class Experiment:
         return self.queries.keys()
 
     @classmethod
-    def load(cls, experiment_name: str, path: str):
+    def load(cls, experiment_name: str, path: str | Path) -> Self:
+        """Opens a saved experiment.
+
+        Raises:
+            FileNotFoundError: If the file does not exist.
+            ValueError: If the experiment in the file has another name.
+        """
+        if not Path(path).is_file():
+            raise FileNotFoundError(f"There is no experiment in {path}.")
         return cls(experiment_name=experiment_name, save_path=path)
