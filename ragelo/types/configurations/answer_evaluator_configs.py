@@ -49,8 +49,6 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
 
 
 class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
-    """Configuration for the pairwise evaluator."""
-
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
     n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
     required_placeholders: ClassVar[set[str]] = {
@@ -90,8 +88,6 @@ class JevPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
 
 
 class CustomPairwiseEvaluatorConfig(PairwiseEvaluatorConfig):
-    """Configuration for a custom pairwise evaluator."""
-
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.CUSTOM_PAIRWISE
     user_prompt: Template = Field(
         description=(

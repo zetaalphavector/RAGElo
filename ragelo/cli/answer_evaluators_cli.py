@@ -13,11 +13,10 @@ app = typer.Typer()
 @app.command()
 @config_command
 def pairwise(config: CLIPairwiseEvaluatorConfig):
-    """An evaluator that evaluates RAG-based answers by comparing the answers of two agents to the same queries.
+    """Compares the answers of two agents to the same query, for all the queries.
 
-    example:
-    >> ragelo answer-evaluator pairwise queries.csv answers.csv
-
+    Example:
+    ragelo answer-evaluator pairwise queries.csv documents.csv answers.csv
     """
     configure_logging(level="INFO", rich=config.rich_print)
     llm_provider = get_cli_llm_provider(config.llm_provider_name, config.model_dump())
@@ -60,8 +59,10 @@ def pairwise(config: CLIPairwiseEvaluatorConfig):
 @app.command()
 @config_command
 def expert_pairwise(config: CLIPairwiseDomainExpertEvaluatorConfig):
-    """
-    An evaluator that evaluates RAG-based answers by comparing answers of two agents and impersonating a domain expert.
+    """Compares the answers of two agents to the same query. The judge acts as an expert in the field of `--expert-in`.
+
+    Example:
+    ragelo answer-evaluator expert-pairwise queries.csv documents.csv answers.csv --expert-in Chemistry
     """
     configure_logging(level="INFO", rich=config.rich_print)
 

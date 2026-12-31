@@ -37,14 +37,6 @@ def _allow_extra_fields(answer_format: type[EvaluationAnswer]) -> type[Evaluatio
 
 
 class EvaluatorResult(BaseModel):
-    """Generic class with the results of an evaluator.
-    Args:
-        qid str: The query ID to which the result corresponds.
-        evaluator_name str: The name of the evaluator that produced this result.
-        exception Optional[str]: Any exception captured during evaluation.
-        answer: The LLM-generated evaluation content (without metadata).
-    """
-
     answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = ()
 
     qid: SkipJsonSchema[str] = Field(description="The query ID to which the result corresponds.")
@@ -108,12 +100,6 @@ class EvaluatorResult(BaseModel):
 
 
 class RetrievalEvaluatorResult(EvaluatorResult):
-    """Results of a retrieval evaluator.
-    Args:
-        did str: The document ID to which the result corresponds.
-        answer: The LLM-generated evaluation with score and reasoning (typically RetrievalEvaluationAnswer).
-    """
-
     did: SkipJsonSchema[str] = Field(description="The document ID to which the result corresponds.")
     answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
         RetrievalEvaluationAnswer,
@@ -122,14 +108,12 @@ class RetrievalEvaluatorResult(EvaluatorResult):
 
     @property
     def score(self) -> float | int | None:
-        """Convenience property to access the score from the nested answer."""
         if self.answer and hasattr(self.answer, "score"):
             return self.answer.score  # type: ignore
         return None
 
     @property
     def reasoning(self) -> str | None:
-        """Convenience property to access the reasoning from the nested answer."""
         if self.answer and hasattr(self.answer, "reasoning"):
             return self.answer.reasoning  # type: ignore
         return None
@@ -141,12 +125,6 @@ class RetrievalEvaluatorResult(EvaluatorResult):
 
 
 class AnswerEvaluatorResult(EvaluatorResult):
-    """Results of an answer evaluator for a single agent answer.
-    Args:
-        agent str: The agent that provided the answer.
-        answer: The LLM-generated evaluation with score and reasoning (typically AnswerEvaluationAnswer).
-    """
-
     agent: SkipJsonSchema[str] = Field(description="The agent that provided the answer.")
     answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
         RubricPointwiseAnswerFormat,
@@ -155,14 +133,12 @@ class AnswerEvaluatorResult(EvaluatorResult):
 
     @property
     def score(self) -> int | None:
-        """Convenience property to access the score from the nested answer."""
         if self.answer and hasattr(self.answer, "score"):
             return self.answer.score  # type: ignore
         return None
 
     @property
     def reasoning(self) -> str | None:
-        """Convenience property to access the reasoning from the nested answer."""
         if self.answer and hasattr(self.answer, "reasoning"):
             return self.answer.reasoning  # type: ignore
         return None
@@ -191,28 +167,24 @@ class PairwiseGameEvaluatorResult(EvaluatorResult):
 
     @property
     def answer_a_analysis(self) -> str | None:
-        """Convenience property to access answer_a_analysis from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.answer_a_analysis
         return None
 
     @property
     def answer_b_analysis(self) -> str | None:
-        """Convenience property to access answer_b_analysis from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.answer_b_analysis
         return None
 
     @property
     def comparison_reasoning(self) -> str | None:
-        """Convenience property to access comparison_reasoning from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.comparison_reasoning
         return None
 
     @property
     def winner(self) -> Literal["A", "B", "C"] | None:
-        """Convenience property to access winner from the nested answer."""
         if isinstance(self.answer, (PairwiseEvaluationAnswer, RubricAnswerFormat)):
             return self.answer.winner
         return None
@@ -235,14 +207,11 @@ Winner: {self.winning_agent or "tie"}"""
     @computed_field
     @property
     def game_id(self) -> str:
-        """The ID of the pairwise game."""
         sorted_agents = sorted([self.agent_a, self.agent_b])
         return f"{sorted_agents[0]}-{sorted_agents[1]}"
 
 
 class EloTournamentResult(BaseModel):
-    """A class to store the results of an Elo tournament between multiple agents."""
-
     evaluator_name: str = "EloTournament"
     agents: list[str]
     scores: dict[str, float]
@@ -297,14 +266,12 @@ class RDNAMEvaluatorResult(RetrievalEvaluatorResult):
 
     @property
     def intent_match(self) -> float | None:
-        """Convenience property to access intent_match from the nested answer."""
         if self.answer and hasattr(self.answer, "intent_match"):
             return self.answer.intent_match  # type: ignore
         return None
 
     @property
     def trustworthiness(self) -> float | None:
-        """Convenience property to access trustworthiness from the nested answer."""
         if self.answer and hasattr(self.answer, "trustworthiness"):
             return self.answer.trustworthiness  # type: ignore
         return None

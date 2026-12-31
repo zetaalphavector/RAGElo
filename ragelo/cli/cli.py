@@ -28,7 +28,7 @@ def describe(name: Annotated[str | None, typer.Argument(help="Prints the options
 @app.command()
 @config_command
 def run_all(config: CLIConfig):
-    """Run all the commands."""
+    """Evaluates the documents and the answers, and then ranks the agents."""
     configure_logging(level="INFO", rich=config.rich_print)
     kwargs = config.model_dump()
     llm_provider = get_cli_llm_provider(config.llm_provider_name, kwargs)

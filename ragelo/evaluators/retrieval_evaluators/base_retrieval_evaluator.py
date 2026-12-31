@@ -1,7 +1,3 @@
-"""A Retrieval Evaluator is a class that evaluates the results of a retrieval system.
-It receives a set of queries used to retrieve a document and their respective retrieved documents,
-and returns a score or a label for each document."""
-
 from __future__ import annotations
 
 import logging
@@ -25,10 +21,6 @@ T_Config = TypeVar("T_Config", bound=BaseRetrievalEvaluatorConfig)
 
 
 class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
-    """
-    A base class for retrieval evaluators.
-    """
-
     config: T_Config
     evaluable_name: str = "Retrieved document"
     result_type: type[RetrievalEvaluatorResult] = RetrievalEvaluatorResult
@@ -75,7 +67,7 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
         query_metadata: dict[str, Any] | None = None,
         doc_metadata: dict[str, Any] | None = None,
     ) -> RetrievalEvaluatorResult:
-        """Evaluates a single query-document pair. Returns the raw answer and the processed answer.
+        """Evaluates one document for a query.
         Args:
             query (Query | str): The query to evaluate.
                 If a string is provided, a Query object will be created with the provided query_metadata.
@@ -83,6 +75,8 @@ class BaseRetrievalEvaluator(BaseEvaluator[T_Config, RetrievalEvaluatorResult]):
                 If a string is provided, a Document object will be created with the provided doc_metadata.
             query_metadata (dict[str, Any] | None): The metadata for the query.
             doc_metadata (dict[str, Any] | None): The metadata for the document.
+        Raises:
+            ValueError: If the evaluation fails.
         """
         return call_async_fn(self.evaluate_async, query, document, query_metadata, doc_metadata)
 
@@ -177,6 +171,17 @@ def get_retrieval_evaluator(
     config: BaseRetrievalEvaluatorConfig | None = None,
     **kwargs,
 ) -> BaseRetrievalEvaluator:
+    """Creates a retrieval evaluator.
+
+    To see the names and options of the evaluators, call `describe_evaluators()`.
+
+    Args:
+        evaluator_name: The name of the evaluator. Defaults to the name in `config`.
+        llm_provider: The LLM provider, or its name.
+        config: The options of the evaluator as one object. Use this or `kwargs`.
+        **kwargs: The options of the evaluator. If `llm_provider` is a name, also the options of the provider, such
+            as `model`.
+    """
     if evaluator_name is None:
         # get the name from the config
         if config is None:

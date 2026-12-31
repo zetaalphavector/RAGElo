@@ -18,8 +18,6 @@ T_Schema = TypeVar("T_Schema", bound=BaseModel)
 
 @LLMProviderFactory.register(LLMProviderTypes.OPENAI)
 class OpenAIProvider(BaseLLMProvider):
-    """A Wrapper over the OpenAI client."""
-
     config: OpenAIConfiguration
     api_key_env_var: str = "OPENAI_API_KEY"
 
@@ -27,17 +25,6 @@ class OpenAIProvider(BaseLLMProvider):
         super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
-        """Calls the OpenAI API asynchronously.
-
-        Args:
-            input: A LLMInputPrompt object containing the system prompt, user message, or a list of messages.
-            response_schema: The schema of the response (typically an EvaluationAnswer subclass like
-                RetrievalEvaluationAnswer or AnswerEvaluationAnswer). This is the schema the LLM should fill in.
-        Returns:
-            The response from the OpenAI Responses API. The LLMResponseType.raw_answer contains the raw LLM response
-            as a string and the LLMResponseType.parsed_answer contains the parsed response as an instance
-            of response_schema.
-        """
         llm_input: str | list[dict[str, str]]
         if input.messages:
             llm_input = input.messages

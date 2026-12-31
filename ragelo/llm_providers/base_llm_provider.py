@@ -49,7 +49,7 @@ class BaseLLMProvider(ABC):
         input: LLMInputPrompt,
         response_schema: type[T_Schema],
     ) -> LLMResponseType[T_Schema]:
-        """Submits a single query-document pair to the LLM and returns the answer."""
+        """Sends one prompt to the LLM."""
         return call_async_fn(self.call_async, input, response_schema)
 
     @abstractmethod
@@ -58,7 +58,7 @@ class BaseLLMProvider(ABC):
         input: LLMInputPrompt,
         response_schema: type[T_Schema],
     ) -> LLMResponseType[T_Schema]:
-        """Submits a single query-document pair to the LLM and returns the answer."""
+        """Sends one prompt to the LLM."""
         raise NotImplementedError
 
     @classmethod
@@ -66,7 +66,6 @@ class BaseLLMProvider(ABC):
         cls,
         config: LLMProviderConfig,
     ) -> BaseLLMProvider:
-        """Inits the LLM provider from a credentials file."""
         return cls(config)
 
     @classmethod
@@ -84,8 +83,6 @@ class LLMProviderFactory:
 
     @classmethod
     def register(cls, name: LLMProviderTypes):
-        """Registers a new LLM provider"""
-
         def inner_wrapper(
             wrapped_class: type[BaseLLMProvider],
         ) -> type[BaseLLMProvider]:
@@ -101,7 +98,6 @@ class LLMProviderFactory:
         config: LLMProviderConfig | None = None,
         **kwargs,
     ) -> BaseLLMProvider:
-        """Creates a new LLM provider"""
         if config is None:
             class_ = cls.registry[name]
             type_config = class_.get_config_class()
@@ -133,5 +129,12 @@ def get_llm_provider(
     config: LLMProviderConfig | None = None,
     **kwargs,
 ) -> BaseLLMProvider:
-    """Creates a new LLM provider"""
+    """Creates an LLM provider.
+
+    Args:
+        name: The name of the provider, such as "openai".
+        config: The options of the provider as one object. Use this or `kwargs`.
+        **kwargs: The options of the provider, such as `model`. Without `api_key`, the key comes from an environment
+            variable, such as `OPENAI_API_KEY`.
+    """
     return LLMProviderFactory.create(LLMProviderTypes(name), config, **kwargs)

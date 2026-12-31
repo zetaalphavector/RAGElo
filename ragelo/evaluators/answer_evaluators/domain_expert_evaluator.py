@@ -1,5 +1,3 @@
-"""Answer Evaluator with a domain expert persona"""
-
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory
 from ragelo.evaluators.answer_evaluators.pairwise_evaluator import PairwiseAnswerEvaluator
 from ragelo.types.configurations import PairwiseDomainExpertEvaluatorConfig

@@ -32,10 +32,6 @@ T_Result = TypeVar("T_Result", bound=EvaluatorResult)
 
 
 class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
-    """
-    An abstract class for all evaluators. An evaluator is responsible for evaluating a query and an evaluable
-    """
-
     config: T_Config
     system_prompt: Template | None = None
     user_prompt: Template

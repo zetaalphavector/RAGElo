@@ -17,8 +17,6 @@ T_Schema = TypeVar("T_Schema", bound=BaseModel)
 
 @LLMProviderFactory.register(LLMProviderTypes.OLLAMA)
 class OllamaProvider(BaseLLMProvider):
-    """A Wrapper over the Ollama client."""
-
     config: OllamaConfiguration
 
     def __init__(
@@ -29,20 +27,6 @@ class OllamaProvider(BaseLLMProvider):
         super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[BaseModel]) -> LLMResponseType:
-        """Calls the Ollama Local API asynchronously.
-
-        Args:
-            input: A LLMInputPrompt object containing the system prompt, user message, or a list of messages.
-            response_schema: The schema of the response to expect. If config.json_mode is True,
-                we will dump the response_schema to a JSON string and add it to the instructions.
-        Returns:
-            The response from the Ollama API, formatted according to the response_schema.
-                The LLMResponseType.raw_answer contains the raw LLM response as a string and the
-                LLMResponseType.parsed_answer contains the parsed response.
-                This can be a number or string (if response_schema is None) a dictionary
-                (if response_schema is a dictionary) or a Pydantic BaseModel
-                (if response_schema is a Pydantic BaseModel)).
-        """
         messages = []
         optional_kwargs = {"temperature": self.config.temperature, "seed": self.config.seed}
         call_kwargs: dict[str, Any] = {

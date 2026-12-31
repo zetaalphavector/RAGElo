@@ -10,14 +10,6 @@ from ragelo.utils import get_placeholders_and_tags, string_to_template
 
 
 class FewShotExample(BaseModel):
-    """A few-shot example used in the few-shot retrieval evaluator.
-    Args:
-        passage str: The passage of the example.
-        query str: The query of the example.
-        relevance int: The relevance of the example.
-        reasoning str: The reasoning behind the relevance
-    """
-
     passage: str
     query: str
     relevance: int

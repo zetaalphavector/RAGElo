@@ -17,15 +17,10 @@ app = typer.Typer()
 @app.command()
 @config_command
 def domain_expert(config: CLIDomainExpertEvaluatorConfig):
-    """Evaluator with a domain expert persona.
+    """Scores how relevant each document is to its query. The judge acts as an expert in the field of `--expert-in`.
 
-    This Retrieval Evaluator evaluates the relevance of documents submitted by
-    a user that is an expert in a specific domain. For instance,
-    to evaluate the documents retrieved to queries submitted by a Chemical
-    Engineer that works at ChemCorp Inc:
-
-    ragelo retrieval_evaluator domain_expert queries.csv documents.csv "Chemical Engineering" --company "ChemCorp Inc."
-
+    Example:
+    ragelo retrieval-evaluator domain-expert queries.csv documents.csv --expert-in Chemistry --company ChemCorp
     """
     configure_logging(level="INFO", rich=config.rich_print)
     llm_provider = get_cli_llm_provider(config.llm_provider_name, config.model_dump())
@@ -54,9 +49,7 @@ def domain_expert(config: CLIDomainExpertEvaluatorConfig):
 @app.command()
 @config_command
 def reasoner(config: CLIReasonerEvaluatorConfig):
-    """
-    A document Evaluator that only outputs the reasoning for why a document is relevant.
-    """
+    """Scores how relevant each document is to its query. The judge also writes one sentence that explains the score."""
     configure_logging(level="INFO", rich=config.rich_print)
 
     queries_csv_file = get_path(config.data_dir, config.queries_csv_file)
@@ -82,9 +75,8 @@ def reasoner(config: CLIReasonerEvaluatorConfig):
 @app.command()
 @config_command
 def rdnam(config: CLIRDNAMEvaluatorConfig):
-    """
-    Evaluator based on the paper by Thomas, Spielman, Craswell and Mitra:
-    Large language models can accurately predict searcher preferences.
+    """Scores how relevant each document is to its query, with the prompt from the paper by Thomas et al. (2023),
+    https://arxiv.org/abs/2309.10621.
     """
     configure_logging(level="INFO", rich=config.rich_print)
     queries_csv_file = get_path(config.data_dir, config.queries_csv_file)

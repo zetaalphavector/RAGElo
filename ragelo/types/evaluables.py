@@ -21,9 +21,9 @@ class ChatMessage(BaseModel):
 
 
 class Evaluable(BaseModel, Generic[T_Result]):
-    """A base class for objects that can be evaluated. Either a retrieved document or an agent answer.
+    """A base class for objects that can be evaluated. A retrieved document, an agent answer or a pairwise game.
     Args:
-        evaluation Optional[EvaluatorResult]: The result of the evaluation.
+        evaluations dict[str, EvaluatorResult]: The evaluations, where the key is the name of the evaluator.
         metadata Optional[dict[str, Any]]: Metadata that can be templated in the prompt.
     """
 
@@ -286,6 +286,5 @@ class PairwiseGame(Evaluable[PairwiseGameEvaluatorResult]):
     @computed_field
     @property
     def game_id(self) -> str:
-        """The ID of the pairwise game."""
         sorted_agents = sorted([self.agent_a_answer.agent, self.agent_b_answer.agent])
         return f"{sorted_agents[0]}-{sorted_agents[1]}"
