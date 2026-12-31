@@ -107,12 +107,18 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         [The End of {% if game.agent_b_answer.conversation %}Conversation with{% else %}Answer from{% endif %} Assistant B]""")
 
     def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
-        """Returns the games, after adding the missing ones."""
+        """Returns up to `n_games_per_query` games, after adding missing ones.
+
+        The games that this evaluator already evaluated come first.
+        """
         pairs = [p for p in itertools.combinations(query.answers, 2) if query.get_pairwise_game(*p) is None]
         random.shuffle(pairs)
         for agent_a, agent_b in pairs[: max(0, self.config.n_games_per_query - len(query.pairwise_games))]:
             query.add_pairwise_game(agent_a, agent_b)
-        return list(query.pairwise_games.values())
+        games: list[Evaluable] = sorted(
+            query.pairwise_games.values(), key=lambda game: self.name not in game.evaluations
+        )
+        return games[: self.config.n_games_per_query]
 
     @staticmethod
     def _get_conversation_prefix(conversation: list[ChatMessage] | None) -> list[ChatMessage]:

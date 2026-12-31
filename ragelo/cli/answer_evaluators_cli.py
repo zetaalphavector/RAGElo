@@ -38,6 +38,7 @@ def _compare_answers(config: CLIPairwiseEvaluatorConfig | CLIPairwiseDomainExper
             "reasoner",
             llm_provider=llm_provider,
             n_threads=config.n_threads,
+            force=config.force,
             rich_print=config.rich_print,
             show_results=config.show_results,
             use_progress_bar=config.use_progress_bar,

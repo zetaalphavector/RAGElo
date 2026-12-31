@@ -115,16 +115,21 @@ def calc_per_query(
         raise ImportError(_IMPORT_ERROR)
     if isinstance(qrels, dict):
         qrels = [make_qrel(qid, did, int(label)) for qid, labels in qrels.items() for did, label in labels.items()]
-    # ERR needs query ids that are numbers.
-    numbers = {qid: str(number) for number, qid in enumerate(sorted({qrel.query_id for qrel in qrels}))}
-    qids = {number: qid for qid, number in numbers.items()}
-    scores = {str(measure): dict.fromkeys(numbers, 0.0) for measure in measures}
-    for metric in ir_measures.iter_calc(
-        measures,
-        [qrel._replace(query_id=numbers[qrel.query_id]) for qrel in qrels],
-        [row._replace(query_id=numbers[row.query_id]) for row in make_run(run) if row.query_id in numbers],
-    ):
-        scores[str(metric.measure)][qids[metric.query_id]] = metric.value
+    # The program that calculates ERR needs query ids that are numbers, and document ids without spaces.
+    rows = make_run(run)
+    qids = sorted({qrel.query_id for qrel in qrels})
+    query_numbers = {qid: str(number) for number, qid in enumerate(qids)}
+    dids = dict.fromkeys([qrel.doc_id for qrel in qrels] + [row.doc_id for row in rows])
+    document_numbers = {did: str(number) for number, did in enumerate(dids)}
+
+    def replace_ids(row: Any) -> Any:
+        return row._replace(query_id=query_numbers[row.query_id], doc_id=document_numbers[row.doc_id])
+
+    scores = {str(measure): dict.fromkeys(qids, 0.0) for measure in measures}
+    judged = [replace_ids(qrel) for qrel in qrels]
+    retrieved = [replace_ids(row) for row in rows if row.query_id in query_numbers]
+    for metric in ir_measures.iter_calc(measures, judged, retrieved):
+        scores[str(metric.measure)][qids[int(metric.query_id)]] = metric.value
     return scores
 
 

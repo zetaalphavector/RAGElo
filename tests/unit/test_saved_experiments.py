@@ -1,4 +1,5 @@
 import datetime
+import math
 import os
 import subprocess
 import sys
@@ -163,7 +164,7 @@ def test_agent_names_with_hyphens_have_their_own_games(tmp_path, llm_provider_mo
     assert len([game for game in experiment["q"].pairwise_games.values() if game.evaluations]) == 6
 
     for path in (tmp_path / "one.json", tmp_path / "one_results.jsonl"):
-        path.write_text(path.read_text().replace("--", "-"))
+        path.write_text(path.read_text().replace("%2D", "-"))
     reopened = Experiment("saved", tmp_path / "one.json")
     assert len([game for game in reopened["q"].pairwise_games.values() if game.evaluations]) == 6
 
@@ -186,15 +187,25 @@ def test_an_edited_evaluation_is_saved_again(tmp_path, llm_provider_mock):
     assert row["score"] == 7
 
 
-def test_different_questions_with_the_same_id_are_reported(tmp_path, caplog):
-    for agent, question in (("a", "France?"), ("b", "Italy?"), ("c", "France?")):
+def test_different_questions_with_the_same_id_are_refused(tmp_path):
+    for agent, question in (("a", "France?"), ("b", "Italy?")):
         (tmp_path / f"{agent}.csv").write_text(f"qid,query,answer\nq,{question},text\n")
+    experiment = Experiment("saved", tmp_path / "one.json")
 
-    Experiment("saved", tmp_path / "one.json").add_answers_from_multiple_csv(
-        [str(tmp_path / f"{agent}.csv") for agent in "abc"]
-    )
+    with pytest.raises(ValueError, match="b.csv has another text: France?"):
+        experiment.add_answers_from_multiple_csv([str(tmp_path / "a.csv"), str(tmp_path / "b.csv")])
 
-    assert caplog.text.count("There is already a query q with different values") == 1
+    assert list(experiment["q"].answers) == ["a"]
+
+
+def test_a_copy_with_another_extension_has_its_own_evaluations(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    evaluate(experiment, llm_provider_mock)
+    experiment.save(tmp_path / "one.bak")
+
+    Experiment("saved", tmp_path / "one.json", clear_evaluations=True)
+
+    assert count(Experiment("saved", tmp_path / "one.bak")) == 1
 
 
 def test_changed_metadata_of_a_document_is_reported(tmp_path, caplog):
@@ -243,16 +254,31 @@ def test_a_missing_results_file_is_reported_each_time(tmp_path, caplog):
     assert caplog.text.count("without evaluations") == 2
 
 
-def test_values_that_json_does_not_have_are_saved(tmp_path):
+def test_values_that_json_does_not_have_are_saved(tmp_path, caplog):
     experiment = build(tmp_path / "one.json")
-    metadata = {"year": np.int64(2020), "date": datetime.date(2020, 1, 2)}
-    experiment.add_query("When?", query_id="when", metadata=metadata)
+    metadata = {"year": np.int64(2020), "date": datetime.date(2020, 1, 2), "list": np.array([1, 2]), "set": {"b", "a"}}
+    experiment.add_query("When?", query_id="when", metadata={**metadata, "nan": float("nan")})
     experiment.add_retrieved_doc("text", "when", "d", score=np.float32(0.5), agent="a")
 
-    query = Experiment("saved", tmp_path / "one.json")["when"]
+    reopened = Experiment("saved", tmp_path / "one.json")
+    query = reopened["when"]
+    query_metadata = dict(query.metadata)
 
-    assert query.metadata == {"year": 2020, "date": "2020-01-02"}
+    assert math.isnan(query_metadata.pop("nan"))
+    assert query_metadata == {"year": 2020, "date": "2020-01-02", "list": [1, 2], "set": ["a", "b"]}
     assert query.retrieved_docs["d"].retrieved_by == {"a": 0.5}
+    reopened.add_query("When?", query_id="when", metadata={**metadata, "nan": float("nan")})
+    assert "different values" not in caplog.text
+
+
+def test_an_equal_document_keeps_its_evaluations(tmp_path, llm_provider_mock):
+    experiment = build(tmp_path / "one.json")
+    evaluate(experiment, llm_provider_mock)
+    document = experiment["q"].retrieved_docs["d"]
+
+    experiment.add_retrieved_doc(document.model_copy(update={"evaluations": {}, "metadata": {}}), force=True)
+
+    assert count(experiment) == 1
 
 
 def test_an_edited_answer_is_used_in_the_games_after_reopening(tmp_path, llm_provider_mock):

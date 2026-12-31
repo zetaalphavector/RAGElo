@@ -1,9 +1,10 @@
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, ClassVar, Generic, TypeVar, get_type_hints
 
 from ragelo.types import Experiment
 from ragelo.types.configurations.agent_ranker_configs import AgentRankerConfig
+from ragelo.types.query import Query
 from ragelo.types.types import AgentRankerTypes
 
 logger = logging.getLogger(__name__)
@@ -38,11 +39,11 @@ class AgentRanker(Generic[T_RankerConfig]):
     def get_config_class(cls) -> type[AgentRankerConfig]:
         return get_type_hints(cls)["config"]
 
-    def _flatten_evaluations(self, experiment: Experiment, evaluator_name: str) -> list[tuple[str, str, str, str]]:
+    def _flatten_evaluations(self, queries: Iterable[Query], evaluator_name: str) -> list[tuple[str, str, str, str]]:
         """Returns the query, the agents and the winner of each game evaluated by one evaluator."""
         return [
             (query.qid, evaluation.agent_a, evaluation.agent_b, evaluation.winner)
-            for query in experiment
+            for query in queries
             for game in query.pairwise_games.values()
             if (evaluation := game.evaluations.get(evaluator_name)) and evaluation.winner
         ]

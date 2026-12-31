@@ -24,7 +24,7 @@ from ragelo.types.answer_formats import (
     CriterionEvaluation,
     CriterionEvaluationPointwise,
     EvidenceRecallSchema,
-    EvidenceSnippetEvaluation,
+    NumberedSnippetEvaluation,
     PairwiseEvaluationAnswer,
     RubricAnswerFormat,
     RubricPointwiseAnswerFormat,
@@ -1251,9 +1251,9 @@ class TestBuiltinCriteriaPointwise:
 
         recall_response = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=False, reasoning="not found"),
-                EvidenceSnippetEvaluation(snippet="snippet C", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=False, reasoning="not found"),
+                NumberedSnippetEvaluation(number=3, present=True, reasoning="found"),
             ]
         )
 
@@ -1407,14 +1407,14 @@ class TestBuiltinCriteriaPairwise:
 
         recall_a = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=True, reasoning="found"),
             ]
         )
         recall_b = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=False, reasoning="not found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=False, reasoning="not found"),
             ]
         )
 
@@ -1490,7 +1490,7 @@ class TestBuiltinCriteriaPairwise:
         )
         recall_response = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
             ]
         )
 

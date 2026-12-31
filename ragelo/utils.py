@@ -1,5 +1,6 @@
 import asyncio
 import csv
+import json
 import logging
 import threading
 import warnings
@@ -46,7 +47,7 @@ def read_csv(
             Every other column is metadata.
 
     Raises:
-        ValueError: If a column is missing, if a row has more cells than the header, or if the id of a document or the
+        ValueError: If a column is missing, if a row and the header have different numbers of cells, or if the id of a document or the
             name of an agent is empty.
     """
     csv.field_size_limit(2**31 - 1)
@@ -64,10 +65,10 @@ def read_csv(
                 )
         for row in reader:
             values = {key: None if name is None else (row[name] or "").strip() for key, name in found.items()}
-            if None in row:
+            if None in row or None in row.values():
                 raise ValueError(
-                    f"Line {reader.line_num} of {file_path} has more cells than the header. A text with a comma needs "
-                    "quotes around it."
+                    f"Line {reader.line_num} of {file_path} does not have the same number of cells as the header. A text "
+                    "with a comma needs quotes around it."
                 )
             for key in ("did", "agent"):
                 if values.get(key) == "" and key not in optional:
@@ -88,7 +89,16 @@ def get_pbar(
 
 def to_json_value(value: Any) -> Any:
     """Converts a value that JSON does not have, such as a NumPy number or a date."""
-    return value.item() if hasattr(value, "item") else str(value)
+    if hasattr(value, "tolist"):
+        return value.tolist()
+    if hasattr(value, "model_dump"):
+        return value.model_dump()
+    return sorted(value, key=str) if isinstance(value, (set, frozenset)) else str(value)
+
+
+def to_saved_form(value: Any) -> Any:
+    """Returns the value that a saved experiment has after it is opened again."""
+    return json.loads(json.dumps(value or {}, default=to_json_value), parse_constant=str)
 
 
 def describe_exception(error: BaseException) -> str:

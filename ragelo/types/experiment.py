@@ -86,7 +86,8 @@ class Experiment:
                 `ragelo_cache/<experiment_name>.json`.
             evaluations_cache_path: The JSON Lines file for the evaluations. Defaults to the name
                 of `save_path` with `_results.jsonl` at the end.
-            save_on_disk: Whether to save the experiment to these files.
+            save_on_disk: Whether to save the experiment to these files. If it is False, saved files are only loaded from
+                a `save_path` that you pass.
             show_results: Whether to print each new evaluation.
             rich_print: Whether to print with colors.
             clear_evaluations: Whether to delete the saved evaluations.
@@ -328,6 +329,10 @@ class Experiment:
             pbar.close()
             for task in tasks:
                 task.cancel()
+        if missing := retrievers.keys() - {agent for query in self for agent in query.retrieval_systems}:
+            logger.warning(
+                f"The metrics do not include {', '.join(sorted(missing))}, because no documents were found."
+            )
         if failures:
             qid, name, error = failures[0]
             raise RuntimeError(
@@ -352,13 +357,8 @@ class Experiment:
                 "documents is used as the ranking."
             )
             scores = ranks
-        for doc, score in zip(docs, scores):
-            query.add_retrieved_doc(
-                Document(qid=query.qid, did=doc.did, text=doc.text, metadata=doc.metadata),
-                score=score,
-                agent=agent,
-                exist_ok=True,
-            )
+        documents = [Document(qid=query.qid, did=doc.did, text=doc.text, metadata=doc.metadata) for doc in docs]
+        query.add_ranking(agent, documents, scores)
 
     def add_agent_answers(self, answers: list[AgentAnswer], force: bool = False, exist_ok: bool = False) -> int:
         added = 0
@@ -472,7 +472,8 @@ class Experiment:
         Args:
             metrics: The names of the metrics. `alpha_nDCG`, `alpha_DCG`, `StRecall`, `NRBP` and `nNRBP` measure how
                 much of the rubric is covered, and need the `rubric_coverage` evaluator.
-            relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
+            relevance_threshold: The lowest score of a relevant document. Scores are rounded first: 1.5 counts as 2, and 0.5
+                as 1. Lower scores count as 0.
             retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
 
         Returns:
@@ -512,7 +513,8 @@ class Experiment:
             agent_a: The first agent.
             agent_b: The second agent.
             metrics: The names of the metrics, as in `evaluate_retrieval`.
-            relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
+            relevance_threshold: The lowest score of a relevant document. Scores are rounded first: 1.5 counts as 2, and 0.5
+                as 1. Lower scores count as 0.
             retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
             n_permutations: The number of permutations in the test.
             seed: The seed of the test.
@@ -601,6 +603,7 @@ class Experiment:
                 did: names
                 for did, document in query.retrieved_docs.items()
                 if (names := get_labels(document, evaluator_name, "subtopics")) is not None
+                and not query._has_other_criteria(document.evaluations[evaluator_name or ""])
             }
             if not covered:
                 continue
@@ -625,7 +628,8 @@ class Experiment:
         """Returns the relevance of each document, by query.
 
         Args:
-            relevance_threshold: The lowest score of a relevant document. Lower scores count as 0.
+            relevance_threshold: The lowest score of a relevant document. Scores are rounded first: 1.5 counts as 2, and 0.5
+                as 1. Lower scores count as 0.
             output_path: The file to write the result to. By default, nothing is written.
             output_format: The format of the file, "trec" or "json".
             retrieval_evaluator_name: The retrieval evaluator to use. Required if there are several.
@@ -663,8 +667,9 @@ class Experiment:
         path.write_text("".join(lines), encoding="utf-8")
 
     @staticmethod
-    def __get_file_name(agent: str) -> str:
-        return re.sub(r'[\\/:*?"<>|%]', lambda match: quote(match[0], safe=""), agent)
+    def __encode_name(agent: str) -> str:
+        """Returns a name for a file or a TREC run. Two agents never have the same one."""
+        return re.sub(r'[\\/:*?"<>|%\s]', lambda match: quote(match[0], safe=""), agent)
 
     def get_runs(
         self,
@@ -694,13 +699,13 @@ class Experiment:
             output_path.mkdir(parents=True, exist_ok=True)
             for agent, run in runs_by_agent.items():
                 rows = (
-                    (qid, "Q0", did, rank, score, "_".join(agent.split()))
+                    (qid, "Q0", did, rank, score, self.__encode_name(agent))
                     for qid, docs in run.items()
                     for rank, (did, score) in enumerate(
                         sorted(docs.items(), key=lambda x: x[1], reverse=True), start=1
                     )
                 )
-                self.__write_trec(output_path / f"{self.__get_file_name(agent)}.run", rows)
+                self.__write_trec(output_path / f"{self.__encode_name(agent)}.run", rows)
         elif output_path:
             Path(output_path).write_text(json.dumps(runs_by_agent), encoding="utf-8")
 
@@ -769,7 +774,7 @@ class Experiment:
             output_dir = Path(output_dir)
             output_dir.mkdir(parents=True, exist_ok=True)
             for agent, run_file in run_files.items():
-                (output_dir / f"{self.__get_file_name(agent)}.json").write_text(
+                (output_dir / f"{self.__encode_name(agent)}.json").write_text(
                     run_file.model_dump_json(indent=2, exclude_none=True), encoding="utf-8"
                 )
             logger.info(f"Wrote {len(run_files)} run files to {output_dir}")
@@ -824,7 +829,8 @@ class Experiment:
 
     @staticmethod
     def __get_results_path(path: Path) -> Path:
-        return path.with_name(f"{path.stem}_results.jsonl")
+        name = path.stem if path.suffix == ".json" else path.name
+        return path.with_name(f"{name}_results.jsonl")
 
     def __save_new_results(self, queries: Iterable[Query]) -> None:
         self.__remove_replaced_results(queries)
@@ -943,7 +949,7 @@ class Experiment:
             agent=agent_col or (),
         )
         documents: dict[tuple[str, str], Document] = {}
-        rankings: dict[tuple[str, str], list[str]] = defaultdict(list)
+        rankings: dict[tuple[str, str], dict[str, float | None]] = defaultdict(dict)
         unknown_queries = set()
         for row, metadata in rows:
             qid, did, text = row["qid"], row["did"], row["text"]
@@ -956,26 +962,39 @@ class Experiment:
                     f"Document {did} of query {qid} has several texts in {file_path}. The first one is used."
                 )
             if row["agent"]:
-                rankings[qid, row["agent"]].append(did)
+                rankings[qid, row["agent"]][did] = None
         if unknown_queries:
             logger.warning(f"Skipped {len(unknown_queries)} unknown queries: {', '.join(sorted(unknown_queries))}")
-        n_new = sum(did not in self.queries[qid].retrieved_docs for qid, did in documents)
-        for document in documents.values():
-            self.add_retrieved_doc(document, force=force, exist_ok=exist_ok, should_save=False)
-        changed_agents = {
-            agent for (qid, agent), dids in rankings.items() if not self.queries[qid].add_ranking(agent, dids, force)
-        }
-        self.__warn_about_rankings(changed_agents, file_path)
-        logger.info(f"Loaded {n_new} new documents from {file_path}")
-        self.save()
+        self.__add_rankings(documents, rankings, file_path, force, exist_ok)
 
-    @staticmethod
-    def __warn_about_rankings(agents: Collection[str], file_path: str) -> None:
-        if agents:
+    def __add_rankings(
+        self,
+        documents: dict[tuple[str, str], Document],
+        rankings: Mapping[tuple[str, str], Mapping[str, float | None]],
+        file_path: str,
+        force: bool,
+        exist_ok: bool = False,
+    ) -> None:
+        """Adds the documents of a file by query and document id, and the scores by query, agent and document id."""
+        ranked = {(qid, did) for (qid, _), scores in rankings.items() for did in scores}
+        n_documents = sum(len(query.retrieved_docs) for query in self)
+        for (qid, did), document in documents.items():
+            if (qid, did) not in ranked or did in self.queries[qid].retrieved_docs:
+                self.add_retrieved_doc(document, force=force, exist_ok=exist_ok, should_save=False)
+        refused = set()
+        for (qid, agent), scores in rankings.items():
+            ranking = [documents[qid, did] for did in scores]
+            values = [score for score in scores.values() if score is not None]
+            if not self.queries[qid].add_ranking(agent, ranking, values or None, force):
+                refused.add(agent)
+        if refused:
             logger.warning(
-                f"The rankings of {', '.join(sorted(agents))} in {file_path} are different from the saved ones. The saved "
+                f"The rankings of {', '.join(sorted(refused))} in {file_path} are different from the saved ones. The saved "
                 "ones are used. Use force=True to replace them."
             )
+        n_new = sum(len(query.retrieved_docs) for query in self) - n_documents
+        logger.info(f"Loaded {n_new} new documents from {file_path}")
+        self.save()
 
     def add_retrieved_docs_from_runfile(
         self,
@@ -1014,22 +1033,17 @@ class Experiment:
                     missing_docs.add(did)
                 elif len(rankings[qid, agent]) < top_k:
                     rankings[qid, agent].setdefault(did, float(score))
-        changed_agents = set()
-        for (qid, agent), scores in rankings.items():
+        documents = {}
+        for (qid, _), scores in rankings.items():
             for did in scores:
                 source = corpus[did]
                 text, metadata = (source.text, source.metadata) if isinstance(source, Document) else (source, None)
-                document = Document(qid=qid, did=did, text=text, metadata=metadata)
-                self.add_retrieved_doc(document, force=force, should_save=False)
-            if not self.queries[qid].add_ranking(agent, scores, force):
-                changed_agents.add(agent)
-        self.__warn_about_rankings(changed_agents, run_file_path)
+                documents[qid, did] = Document(qid=qid, did=did, text=text, metadata=metadata)
         if unknown_queries:
             logger.warning(f"Skipped {len(unknown_queries)} unknown queries: {', '.join(sorted(unknown_queries))}")
         if missing_docs:
             logger.warning(f"Skipped {len(missing_docs)} documents that are not in the corpus")
-        if rankings:
-            self.save()
+        self.__add_rankings(documents, rankings, run_file_path, force)
 
     def add_agent_answers_from_csv(
         self,
@@ -1097,6 +1111,8 @@ class Experiment:
             )
             for row, _ in rows:
                 qid = row["qid"] or row["query"]
+                if qid in self.queries and self.queries[qid].query != row["query"]:
+                    raise ValueError(f"Query {qid} in {file_path} has another text: {self.queries[qid].query}")
                 self.add_query(row["query"], qid, should_save=False)
                 self.add_agent_answer(row["answer"], Path(file_path).stem, qid, should_save=False)
                 added_rows += 1

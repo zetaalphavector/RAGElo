@@ -90,8 +90,8 @@ without its documents, and saves after each call.
 - An interrupted run continues where it stopped.
 - If the scores of a system do not go from high to low, they are ignored. The order of its documents is the ranking.
 - If two documents of a system have the same score, the second one gets a slightly lower score. This keeps their order.
-- If a file with other rankings is loaded again, the saved rankings are used, and a warning is logged. `force=True`
-  replaces them.
+- A ranking in a file can only add documents at the end of the saved one. If it is different in another way, the saved
+  one is used, and a warning is logged. `force=True` replaces it.
 - After you add another system, only its new documents are evaluated.
 - One evaluation of a document counts for all the systems that found it.
 
@@ -174,6 +174,12 @@ criteria. No system can return it, and the criterion counts as missed. In a test
 
 These metrics need `pyndeval`. It is installed with `pip install 'ragelo[eval]'`.
 
+### Elo ratings
+
+The ratings are always calculated from the stored games of one evaluator, also after a single game or for a new agent.
+The ranker does not count games itself. A game that is replaced or evaluated again therefore counts once, with its last
+result.
+
 ### Comparing two systems
 
 `evaluate_retrieval` returns the mean of each metric for each agent. It does not say if a difference is only luck.
@@ -185,11 +191,16 @@ nothing for such a query, the query counts as 0. `evaluate_retrieval` does the s
 
 ## Known limits
 
+- **Values that JSON does not have:** a date in the metadata is a text after the experiment is reopened, and a set is a
+  list. A prompt that uses `{{ query.metadata.date.year }}` only works before that.
 - **Custom answer formats:** if an experiment is reopened, an answer has all its fields but not its class. Its own
   `relevance()` and `subtopics()` are lost. In the table of `get_results()`, a format with the fields `qid` and
   `answer_qid` loses one of the two columns.
 - **Queries without ids:** they are added again each time. A warning asks for ids.
 - **Forked processes:** the sync methods hang in a process made with `os.fork()`. The async methods work.
-- **Two rubric evaluators at the same time:** a rubric can be generated twice. Both evaluators use the first one.
+- **Overlapping runs:** if two runs of the same evaluator overlap, an item can be evaluated twice. The last evaluation
+  is stored. Two rubric evaluators can also generate a rubric twice. Both use the first one.
+- **Retrievers without results:** a retriever that finds no documents for any query is not in the metrics. A warning is
+  logged.
 - **Reference answers:** the built-in prompts do not contain `Query.reference_answer`. To show a reference answer to the
   judge, write your own prompt with `{{ query.reference_answer }}`.

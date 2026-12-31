@@ -133,7 +133,12 @@ def test_a_single_evaluation_uses_the_rubrics_of_the_evaluator(llm_provider_mock
 
 
 @pytest.mark.parametrize(
-    "row, message", [("q0,x,one, two", "Line 2 .* more cells"), ("q0,,text", "Line 2 .* no value for did")]
+    "row, message",
+    [
+        ("q0,x,one, two", "Line 2 .* number of cells"),
+        ("q0,,text", "Line 2 .* no value for did"),
+        ("q0,x", "Line 2 .* number of cells"),
+    ],
 )
 def test_broken_rows_of_a_csv_file_are_refused(tmp_path, row, message):
     experiment = build()
@@ -163,8 +168,8 @@ def test_trec_files_are_complete_or_refused(tmp_path):
     experiment.get_runs(output_path=tmp_path / "new" / "runs")
     experiment.get_run_files(output_dir=tmp_path / "files")
 
-    assert (tmp_path / "new" / "runs" / "org%2Fa model.run").read_text() == "q0 Q0 d 1 1.0 org/a_model\n"
-    assert (tmp_path / "files" / "org%2Fa model.json").exists()
+    assert (tmp_path / "new" / "runs" / "org%2Fa%20model.run").read_text() == "q0 Q0 d 1 1.0 org%2Fa%20model\n"
+    assert (tmp_path / "files" / "org%2Fa%20model.json").exists()
     with pytest.raises(ValueError, match="csv"):
         experiment.get_runs(output_path=tmp_path / "runs", output_format="csv")
     experiment.add_retrieved_doc("text", "q0", "with space", agent="a")

@@ -5,7 +5,7 @@ import pytest
 
 from ragelo import AgentAnswer, Criterion, Document, Query, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.evaluators.answer_evaluators.builtin_criteria import evaluate_evidence_recall
-from ragelo.types.answer_formats import EvidenceRecallSchema, EvidenceSnippetEvaluation, RetrievalEvaluationAnswer
+from ragelo.types.answer_formats import EvidenceRecallSchema, NumberedSnippetEvaluation, RetrievalEvaluationAnswer
 from ragelo.types.configurations.retrieval_evaluator_configs import FewShotExample
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.results import RetrievalEvaluatorResult
@@ -70,6 +70,9 @@ def test_the_judge_sees_one_evaluation_of_a_document(llm_provider_mock, query, c
     evaluator = get_answer_evaluator("pairwise", llm_provider_mock, retrieval_evaluator_name="second")
     [prompt, _] = get_prompts(evaluator, query)
     assert "two" in prompt.user_message and "one" not in prompt.user_message
+
+    get_prompts(get_answer_evaluator("pairwise", llm_provider_mock, retrieval_evaluator_name="third"), query)
+    assert "no evaluations from third. They have evaluations from first, second" in caplog.text
 
 
 def test_documents_without_evaluations_are_reported(llm_provider_mock, query, caplog):
@@ -146,15 +149,16 @@ def test_evidence_recall_checks_the_text_of_the_documents(llm_provider_mock, con
         assert prompt.endswith(f"answer of {agent}")
 
 
-@pytest.mark.parametrize("times", [1, 2])
-def test_evidence_that_the_judge_skips_is_missing(llm_provider_mock, caplog, times):
-    evaluation = EvidenceSnippetEvaluation(snippet="one", reasoning="r", present=True)
-    checked = EvidenceRecallSchema(evaluations=[evaluation] * times)
+@pytest.mark.parametrize("numbers", [[1], [1, 1], [1, 3]])
+def test_evidence_that_the_judge_skips_is_missing(llm_provider_mock, caplog, numbers):
+    evaluations = [NumberedSnippetEvaluation(number=number, reasoning="r", present=True) for number in numbers]
+    checked = EvidenceRecallSchema(evaluations=evaluations)
     llm_provider_mock.async_call_mocker.side_effect = [LLMResponseType(raw_answer="", parsed_answer=checked)]
 
     result = asyncio.run(evaluate_evidence_recall(llm_provider_mock, "answer", ["one", "two"]))
 
     assert (result.snippets_found, result.total_snippets, result.recall) == (1, 2, 0.5)
+    assert [evaluation.snippet for evaluation in result.snippet_evaluations] == ["one"]
     assert "1 of 2 evidence snippets" in caplog.text
 
 

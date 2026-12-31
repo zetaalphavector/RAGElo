@@ -5,7 +5,11 @@ import pytest
 
 from ragelo import Criterion, Document, Experiment, RetrievedDocument
 from ragelo.measures import paired_permutation_pvalue
-from ragelo.types.answer_formats import RetrievalEvaluationAnswer, RubricCoverageAnswerFormat
+from ragelo.types.answer_formats import (
+    CriterionEvaluationPointwise,
+    RetrievalEvaluationAnswer,
+    RubricCoverageAnswerFormat,
+)
 from ragelo.types.results import RetrievalEvaluatorResult
 
 
@@ -162,9 +166,10 @@ def test_a_changed_ranking_in_a_file_is_reported_or_replaced(experiment, tmp_pat
     assert load("abc") == ("abc", False)
     assert load("cab") == ("abc", True)
     assert load("cb", force=True) == ("cb", False)
-    if name == "documents.csv":
-        assert load("bd") == ("cbd", False)
-        assert load("ec") == ("cbde", True)
+    assert load("cbd") == ("cbd", False)
+    assert load("cb") == ("cbd", True)
+    assert load("ef") == ("cbd", True)
+    assert set(experiment["q0"].retrieved_docs) == set("abcd")
 
 
 def test_the_metrics_do_not_depend_on_the_query_ids_and_are_means(experiment):
@@ -175,7 +180,41 @@ def test_the_metrics_do_not_depend_on_the_query_ids_and_are_means(experiment):
         result = RetrievalEvaluatorResult(qid=query.qid, did="d", evaluator_name="r", answer=answer)
         experiment.add_evaluation((query, query.retrieved_docs["d"]), result)
 
+    experiment.add_retrieved_doc("Paris", "q0", "my file.pdf", agent="a")
     metrics = experiment.evaluate_retrieval(["NumRet", "ERR@3"])["a"]
 
-    assert metrics["NumRet"] == 1
+    assert metrics["NumRet"] == 1.5
     assert metrics["ERR@3"] > 0
+
+
+def test_a_changed_score_of_a_document_is_reported_or_replaced(experiment, caplog):
+    for score in (0.5, 0.5, None):
+        experiment.add_retrieved_doc("Paris", "q0", "d", agent="a", score=score)
+    assert not caplog.records
+
+    experiment.add_retrieved_doc("Paris", "q0", "d", agent="a", score=0.9)
+    assert "already has the score 0.5" in caplog.text
+    experiment.add_retrieved_doc("Paris", "q0", "d", agent="a", score=0.9, force=True)
+    assert experiment.get_runs() == {"a": {"q0": {"d": 0.9}}}
+
+
+def test_the_coverage_only_counts_the_current_rubric(experiment, caplog):
+    old, new = ([Criterion(criterion_name=name, short_question="?")] for name in ("old", "new"))
+    query = experiment["q0"]
+    for did, rubric in (("d", old), ("e", new)):
+        query.add_retrieved_doc(Document(qid="q0", did=did, text="t"), agent="a")
+        criteria = [CriterionEvaluationPointwise(criterion=rubric[0], reasoning="", fulfillment=True)]
+        answer = RubricCoverageAnswerFormat(
+            reasoning="", criteria=criteria, criteria_addressed=[rubric[0].criterion_name], score=1
+        )
+        result = RetrievalEvaluatorResult(qid="q0", did=did, evaluator_name="rubric_coverage", answer=answer)
+        query.add_evaluation(query.retrieved_docs[did], result)
+    query.rubric = new
+
+    assert [(row.doc_id, row.iteration) for row in experiment.get_rubric_qrels()] == [("e", "new")]
+    assert "1 of 2 documents do not have a score" in caplog.text
+
+
+def test_a_retriever_without_results_is_reported(experiment, caplog):
+    experiment.run_retrievers({"empty": ListRetriever(), "full": ListRetriever(("x", "x", 1))}, top_k=1)
+    assert "do not include empty," in caplog.text

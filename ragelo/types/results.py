@@ -134,9 +134,9 @@ class AnswerEvaluatorResult(EvaluatorResult):
 def get_game_id(agent_a: str, agent_b: str) -> str:
     """Returns the same id for both orders of the agents.
 
-    A hyphen in a name is doubled. The agents "a-b" and "c" therefore have another id than "a" and "b-c".
+    A hyphen in a name is written as `%2D`. The agents "a-b" and "c" therefore have another id than "a" and "b-c".
     """
-    return "-".join(sorted(agent.replace("-", "--") for agent in (agent_a, agent_b)))
+    return "-".join(sorted(agent.replace("%", "%25").replace("-", "%2D") for agent in (agent_a, agent_b)))
 
 
 class PairwiseGameEvaluatorResult(EvaluatorResult):

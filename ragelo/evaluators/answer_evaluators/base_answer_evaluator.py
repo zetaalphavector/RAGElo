@@ -347,10 +347,15 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         return documents
 
     def __find_retrieval_evaluator(self, query: Query) -> str | None:
-        if self.config.retrieval_evaluator_name:
-            return self.config.retrieval_evaluator_name
         documents = query.retrieved_docs.values()
         names = list(dict.fromkeys(n for d in documents for n, result in d.evaluations.items() if not result.failed))
+        if chosen_name := self.config.retrieval_evaluator_name:
+            if names and chosen_name not in names:
+                warn_once(
+                    f"The documents have no evaluations from {chosen_name}. They have evaluations from "
+                    f"{', '.join(names)}. Change `retrieval_evaluator_name` in the {self.name} evaluator."
+                )
+            return chosen_name
         if len(names) > 1:
             warn_once(
                 f"The documents have evaluations from {', '.join(names)}. The {self.name} evaluator uses {names[0]}. "

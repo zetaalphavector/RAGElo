@@ -360,8 +360,14 @@ class CitationQualityResult(BaseModel):
     )
 
 
+class NumberedSnippetEvaluation(BaseModel):
+    number: int = Field(..., description="The number of the snippet in the list")
+    reasoning: str = Field(..., description="Brief explanation of the presence assessment")
+    present: bool = Field(..., description="Whether the snippet is present in the answer")
+
+
 class EvidenceRecallSchema(BaseModel):
-    evaluations: list[EvidenceSnippetEvaluation] = Field(..., description="Per-snippet presence evaluations")
+    evaluations: list[NumberedSnippetEvaluation] = Field(..., description="One evaluation for each snippet")
 
 
 class CitationQualitySchema(BaseModel):

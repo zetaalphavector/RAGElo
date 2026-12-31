@@ -430,3 +430,8 @@ def test_force_only_replaces_the_evaluations_of_the_chosen_evaluator(mock_llm_pr
     lines = (tmp_path / "data" / "out_results.jsonl").read_text().splitlines()
     names = [json.loads(line)["evaluator_name"] for line in lines]
     assert names == ["RDNAM"] * 4 + ["reasoner"] * 8
+
+    command = ["answer-evaluator", "pairwise", "--add-reasoning", "--force"]
+    result = runner.invoke(app, [*command, *options], env={"OPENAI_API_KEY": "key"})
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "data" / "out_results.jsonl").read_text().count('"evaluator_name":"reasoner"') == 12

@@ -66,18 +66,23 @@ class JevProvider(BaseLLMProvider):
             return
         if batch.timer is not None:
             batch.timer.cancel()
-        asyncio.ensure_future(self.__answer(batch))
+        waiting = [(prompt, future) for prompt, future in zip(batch.prompts, batch.futures) if not future.done()]
+        if waiting:
+            asyncio.ensure_future(self.__answer(waiting))
 
-    async def __answer(self, batch: _Batch) -> None:
+    async def __answer(
+        self, waiting: list[tuple[LLMInputPrompt, asyncio.Future[LLMResponseType[JevResponse]]]]
+    ) -> None:
         """A merged request that fails, say for being too long, is asked again one prompt at a time."""
+        prompts = [prompt for prompt, _ in waiting]
         responses: Sequence[LLMResponseType[JevResponse] | BaseException]
         try:
-            responses = await self.__ask_together(batch.prompts)
+            responses = await self.__ask_together(prompts)
         except Exception:  # noqa: BLE001 - every prompt gets its own outcome below
             responses = await asyncio.gather(
-                *(self._request(self._state(p), self._questions(p)) for p in batch.prompts), return_exceptions=True
+                *(self._request(self._state(p), self._questions(p)) for p in prompts), return_exceptions=True
             )
-        for future, response in zip(batch.futures, responses):
+        for (_, future), response in zip(waiting, responses):
             if future.done():
                 continue
             if isinstance(response, BaseException):

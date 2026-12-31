@@ -180,6 +180,36 @@ class TestEloRanker:
 
         assert result.games_played["new"] == 4
 
+    def test_each_evaluator_plays_only_its_number_of_games(self, experiment):
+        add_answers(experiment, "agent1", "agent2", "agent3")
+        get_answer_evaluator("pairwise", Judge("agent1"), name="first").evaluate_experiment(experiment)
+        judge = Judge("agent1")
+        evaluator = get_answer_evaluator("pairwise", judge, name="second", n_games_per_query=1)
+
+        evaluator.evaluate_experiment(experiment)
+        assert judge.calls == 2 * len(experiment)
+        evaluator.evaluate_experiment(experiment)
+        assert judge.calls == 2 * len(experiment)
+
+    def test_the_ratings_come_from_the_current_games(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2")
+        get_answer_evaluator("pairwise", Judge("agent1")).evaluate_experiment(experiment)
+        add_answers(experiment, "new")
+        elo_ranker.run_single_game(
+            experiment["0"], "agent2", "new", get_answer_evaluator("pairwise", Judge("agent2")), experiment=experiment
+        )
+        assert elo_ranker.total_games == len(experiment) + 1
+
+        loser = elo_ranker.add_agent_without_games(experiment, "new", get_answer_evaluator("pairwise", Judge("agent")))
+        assert loser.std_dev.keys() == loser.scores.keys()
+        for query in experiment:
+            query.add_agent_answer(AgentAnswer(qid=query.qid, agent="new", text="Text of new and better."), force=True)
+        winner = elo_ranker.add_agent_without_games(experiment, "new", get_answer_evaluator("pairwise", Judge("new")))
+
+        assert "new" not in loser.wins and "new" not in winner.loses
+        assert winner.total_games == loser.total_games
+        assert winner.scores == EloRanker(EloAgentRankerConfig()).run(experiment).scores
+
     def test_a_new_ranker_starts_with_the_stored_games(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "agent2")
         evaluator = get_answer_evaluator("pairwise", Judge("agent1"))

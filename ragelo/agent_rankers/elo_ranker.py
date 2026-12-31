@@ -103,7 +103,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         retrieval_evaluator: BaseRetrievalEvaluator | None = None,
         experiment: Experiment | None = None,
     ) -> PairwiseGameEvaluatorResult:
-        """Run a single pairwise game between two agents on a query."""
+        """Plays one game between two agents.
+
+        The ratings are then calculated again, from all the games in `experiment`. Without an experiment, they come from
+        the games that this ranker already knows.
+        """
         return call_async_fn(
             self.run_single_game_async, query, agent_a, agent_b, answer_evaluator, retrieval_evaluator, experiment
         )
@@ -117,7 +121,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         retrieval_evaluator: BaseRetrievalEvaluator | None = None,
         experiment: Experiment | None = None,
     ) -> PairwiseGameEvaluatorResult:
-        """Plays one game between two agents."""
+        """Plays one game between two agents.
+
+        The ratings are then calculated again, from all the games in `experiment`. Without an experiment, they come from
+        the games that this ranker already knows.
+        """
         if not answer_evaluator.pairwise:
             raise ValueError("Answer evaluator must be pairwise")
         if agent_a not in query.answers:
@@ -131,24 +139,19 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
                 experiment.save()
 
         evaluation = await answer_evaluator._evaluate_one(query, self.__get_game(query, agent_a, agent_b))
-        self.__add_result(query, evaluation, experiment)
+        self.__store_result(query, evaluation, experiment)
+        other_games = [] if experiment else [game for game in self.evaluations if game[0] != query.qid]
+        self.__calculate_ratings(other_games + self._flatten_evaluations(experiment or [query], answer_evaluator.name))
         return evaluation
 
     @staticmethod
     def __get_game(query: Query, agent_a: str, agent_b: str) -> PairwiseGame:
         return query.get_pairwise_game(agent_a, agent_b) or query.add_pairwise_game(agent_a, agent_b)
 
-    def __add_result(
+    def __store_result(
         self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None
     ) -> None:
-        """Stores the result of a game. Updates the ratings if the result is new."""
-        agent_a, agent_b, winner = evaluation.agent_a, evaluation.agent_b, evaluation.winner
-        assert winner is not None
-        if (query.qid, agent_a, agent_b, winner) not in self.evaluations:
-            self.evaluations.append((query.qid, agent_a, agent_b, winner))
-            self.__count_game(agent_a, agent_b, winner)
-            self.update_rankings(agent_a, agent_b, self.score_map[winner])
-        game = self.__get_game(query, agent_a, agent_b)
+        game = self.__get_game(query, evaluation.agent_a, evaluation.agent_b)
         if experiment is None:
             query.add_evaluation(game, evaluation, exist_ok=True, force=True)
         else:
@@ -222,8 +225,8 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
     ) -> EloTournamentResult:
         """Estimates the rating of a new agent.
 
-        The agent plays up to 10 games, against up to 3 opponents. If the ranker has no ratings yet, they are calculated
-        from the games in the experiment first.
+        The agent plays up to 10 games, against up to 3 opponents. The ratings are calculated from
+        these games and all the other games in the experiment.
 
         Args:
             experiment: The experiment with the answers of the other agents.
@@ -262,25 +265,12 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
         if not queries:
             raise ValueError(f"The experiment has no answers from agent {new_agent}. Add them, or use agent_callable.")
         stored_games = self._flatten_evaluations(experiment, answer_evaluator.name)
-        if stored_games and not self.agents_scores:
-            self.__calculate_ratings(stored_games)
+        self.__calculate_ratings(stored_games)
         if new_agent not in self.agents_scores:
             self.add_new_agent(new_agent)
         opponents = {agent for query in queries for agent in query.answers} - {new_agent}
         if not opponents:
             logger.warning(f"Agent {new_agent} plays no games, because no other agent answered the same queries.")
-            return EloTournamentResult(
-                agents=[new_agent],
-                scores={new_agent: float(self.agents_scores[new_agent])},
-                games_played={new_agent: 0},
-                wins={new_agent: 0},
-                loses={new_agent: 0},
-                ties={new_agent: 0},
-                std_dev={new_agent: 0.0},
-                total_games=0,
-                total_tournaments=0,
-            )
-
         entropy = self._question_entropy_scores(stored_games)
         games = self.__choose_games(queries, sorted(opponents), entropy, self.agents_scores[new_agent])
         if agent_callable:
@@ -305,7 +295,10 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             evaluations = await asyncio.gather(*(play(query, opponent) for query, opponent in games))
         for (query, _), evaluation in zip(games, evaluations):
             if evaluation is not None:
-                self.__add_result(query, evaluation, experiment)
+                self.__store_result(query, evaluation, experiment)
+        self.__calculate_ratings(self._flatten_evaluations(experiment, answer_evaluator.name))
+        if new_agent not in self.agents_scores:
+            self.add_new_agent(new_agent)
         result = self._build_tournament_result()
         experiment.add_evaluation(None, result, should_print=self.config.show_results)
         return result
