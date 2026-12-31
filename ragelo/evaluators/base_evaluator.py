@@ -261,14 +261,15 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     def _find_reusable_result(self, query: Query, evaluable: Evaluable) -> T_Result | None:
         """Returns the stored evaluation if it is current.
 
-        An evaluation without a fingerprint comes from an older version and counts as current. If the prompt cannot be
-        built, the stored evaluation is not current. The error is raised when the item is evaluated.
+        An evaluation without a fingerprint comes from an older version. It counts as current, unless its criteria are
+        different from the rubric. If the prompt cannot be built, the stored evaluation is not current. The error is
+        raised when the item is evaluated.
         """
         stored = evaluable.evaluations.get(self.name)
         if self.config.force or stored is None or stored.failed:
             return None
         if stored.fingerprint is None:
-            return stored
+            return None if query._has_other_criteria(stored) else stored
         try:
             prompts = self._build_prompts(query, evaluable)
         except Exception:  # noqa: BLE001

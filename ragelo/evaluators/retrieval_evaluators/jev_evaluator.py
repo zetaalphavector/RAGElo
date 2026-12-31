@@ -131,7 +131,7 @@ class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluato
                 "instructions": "Does the retrieved document provide the information this question asks about? "
                 + criterion.short_question,
             }
-            for criterion in query.rubric
+            for criterion in self._rubric_for(query)
         }
         document = _trimmed(document, self.config.max_document_chars)
         prompt = super()._build_message(query, document)
@@ -140,7 +140,7 @@ class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluato
     def _process_answer(self, llm_response: LLMResponseType[BaseModel], query: Query) -> LLMResponseType[BaseModel]:
         addressed = {
             criterion.criterion_name: self._jev_answer(llm_response, criterion.criterion_name).is_yes
-            for criterion in query.rubric
+            for criterion in self._rubric_for(query)
         }
         found = ", ".join(name for name, is_addressed in addressed.items() if is_addressed) or "none"
         verdicts = self._rubric_schema(query)(reasoning=f"Criteria Jev found addressed: {found}", **addressed)

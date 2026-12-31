@@ -71,9 +71,7 @@ class OpenAIProvider(BaseLLMProvider):
             try:
                 parsed_answer = response_schema.model_validate_json(raw_answer)
             except ValidationError as e:
-                raise ValueError(
-                    f"Failed to parse raw JSON answer {raw_answer} into the response schema {response_schema}: {e}"
-                ) from e
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema)) from e
 
         else:
             try:
@@ -82,13 +80,13 @@ class OpenAIProvider(BaseLLMProvider):
                     input=llm_input,  # type: ignore
                     **call_kwargs,
                 )
+            except ValidationError as e:
+                raw_answer = str(e.errors()[0]["input"])
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema)) from e
             except Exception as e:
                 raise ValueError(f"OpenAI request failed: {e}") from e
             if not isinstance(answer.output_parsed, response_schema):
-                raise ValueError(
-                    f"OpenAI failed to parse response into the response schema {response_schema}. "
-                    f"The response was: {answer.output_text}"
-                )
+                raise ValueError(self.__describe_invalid_answer(answer.output_text, response_schema))
             parsed_answer = answer.output_parsed
             raw_answer = answer.output_text
 
@@ -101,6 +99,12 @@ class OpenAIProvider(BaseLLMProvider):
                 cached_tokens=details.cached_tokens if details else 0,
             )
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=parsed_answer, usage=usage)
+
+    def __describe_invalid_answer(self, raw_answer: str, response_schema: type[BaseModel]) -> str:
+        return (
+            f"The answer of the model does not have the format {response_schema.__name__}. If it is empty or cut, set a "
+            f"higher max_tokens (now {self.config.max_tokens}). The answer was: {raw_answer}"
+        )
 
     def _create_client(self) -> AsyncOpenAI:
         if self.config.api_type == "azure":

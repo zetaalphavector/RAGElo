@@ -108,6 +108,8 @@ class RubricGenerator:
         rubric = llm_response.parsed_answer
         if not isinstance(rubric, RubricSchema):
             raise TypeError(f"Expected a RubricSchema for query {query.qid}, got {type(rubric)}")
+        if not rubric.criteria:
+            raise ValueError("The model returned a rubric without criteria.")
         check_criterion_names(rubric.criteria)
         return [Criterion(**criterion.model_dump()) for criterion in rubric.criteria]
 
@@ -167,7 +169,7 @@ class RubricGenerator:
         if failures:
             qid, error = failures[0]
             raise RuntimeError(
-                f"{len(failures)} queries have no rubric, first: {qid}: {error!r}. "
+                f"{len(failures)} rubrics were not generated, first: {qid}: {error!r}. "
                 "Generated rubrics are saved, so re-running only retries these."
             ) from error
 

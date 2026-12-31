@@ -2,16 +2,18 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import functools
 import json
 import logging
-import os
 import re
+import threading
+import uuid
 import warnings
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from statistics import fmean
-from typing import TYPE_CHECKING, Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, ParamSpec, Self, TypeVar
 from urllib.parse import quote
 
 from ragelo.measures import (
@@ -41,8 +43,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+P = ParamSpec("P")
+T = TypeVar("T")
+SAVE_LOCK = threading.RLock()
 QUERY_ID_COLUMNS = ("query_id", "qid", "question_id", "q_id", "queryid", "questionid")
 DOCUMENT_ID_COLUMNS = ("document_id", "did", "doc_id", "d_id", "documentid", "passage_id", "pid", "p_id", "passageid")
+
+
+def one_thread_at_a_time(method: Callable[P, T]) -> Callable[P, T]:
+    """Makes the other threads wait for `method`."""
+
+    @functools.wraps(method)
+    def call(*args: P.args, **kwargs: P.kwargs) -> T:
+        with SAVE_LOCK:
+            return method(*args, **kwargs)
+
+    return call
 
 
 class Experiment:
@@ -362,7 +378,7 @@ class Experiment:
             )
             scores = ranks
         documents = [Document(qid=query.qid, did=doc.did, text=doc.text, metadata=doc.metadata) for doc in docs]
-        query.add_ranking(agent, documents, scores)
+        query.add_ranking(agent, documents, scores, exist_ok=True)
 
     def add_agent_answers(self, answers: list[AgentAnswer], force: bool = False, exist_ok: bool = False) -> int:
         added = 0
@@ -579,14 +595,16 @@ class Experiment:
     def __check_scores(self, qrels: Collection[Any], kind: LabelKind, retrieval_evaluator_name: str | None) -> None:
         """Raises an error if there is nothing to measure."""
         if not qrels:
+            outdated = {name for query in self for name in query._find_outdated_evaluators(retrieval_evaluator_name)}
+            if outdated:
+                raise ValueError(
+                    f"The rubrics changed after the evaluation. Run {', '.join(sorted(outdated))} again to get {kind} "
+                    "scores."
+                )
             raise ValueError(
                 f"No document has {kind} scores from {retrieval_evaluator_name or 'a retrieval evaluator'}. "
                 f"Evaluators with such scores: {', '.join(find_labelers(self, kind)) or 'none'}."
-                + (" The rubric has changed. Run the evaluator again." if self.__has_outdated_evaluations() else "")
             )
-
-    def __has_outdated_evaluations(self) -> bool:
-        return any(query._has_outdated_evaluations() for query in self)
 
     def get_rubric_qrels(
         self,
@@ -617,7 +635,10 @@ class Experiment:
                 continue
             qrels += [make_qrel(qid, did, 1, subtopic=name) for did, names in covered.items() for name in names]
             missed = {criterion.criterion_name for criterion in query.rubric}.difference(*covered.values())
-            qrels += [make_qrel(qid, f"{UNADDRESSED_DOC_PREFIX}{name}", 1, subtopic=name) for name in sorted(missed)]
+            prefix = UNADDRESSED_DOC_PREFIX
+            while any(did.startswith(prefix) for did in query.retrieved_docs):
+                prefix = f"_{prefix}"
+            qrels += [make_qrel(qid, f"{prefix}{name}", 1, subtopic=name) for name in sorted(missed)]
         if not qrels:
             logger.warning(
                 "No addressed rubric criteria found. Coverage measures need judgements from a "
@@ -666,9 +687,9 @@ class Experiment:
         lines = []
         for row in rows:
             values = [str(value) for value in row]
-            if broken := next((value for value in values if len(value.split()) != 1), None):
+            if broken := [value for value in values if value.split() != [value]]:
                 raise ValueError(
-                    f'"{broken}" contains a space, and a TREC file cannot store it. Use the "json" format.'
+                    f'"{broken[0]}" is empty or contains a space, and a TREC file cannot store it. Use the "json" format.'
                 )
             lines.append(" ".join(values) + "\n")
         path.write_text("".join(lines), encoding="utf-8")
@@ -793,6 +814,7 @@ class Experiment:
             logger.info(f"Wrote {len(run_files)} run files to {output_dir}")
         return run_files
 
+    @one_thread_at_a_time
     def save(self, output_path: str | Path | None = None) -> None:
         """Saves the experiment to a JSON file.
 
@@ -845,6 +867,7 @@ class Experiment:
         name = path.stem if path.suffix == ".json" else path.name
         return path.with_name(f"{name}_results.jsonl")
 
+    @one_thread_at_a_time
     def __save_new_results(self, queries: Iterable[Query]) -> None:
         self.__remove_replaced_results(queries)
         for result in self.__results(queries):
@@ -870,7 +893,7 @@ class Experiment:
                 result = json.loads(line)
             except json.JSONDecodeError:
                 return False
-            if result.get("evaluator_name") == "EloTournament":
+            if "qid" not in result:
                 return are_tournaments_outdated
             if "agent_a" in result:
                 result["game_id"] = get_game_id(result["agent_a"], result["agent_b"])
@@ -886,11 +909,12 @@ class Experiment:
     @staticmethod
     def __write_file(path: Path, lines: Iterable[str]) -> None:
         """Replaces a file in one step."""
-        temp_path = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temp_path = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
         with temp_path.open("w", encoding="utf-8") as f:
             f.writelines(lines)
         temp_path.replace(path)
 
+    @one_thread_at_a_time
     def save_result(self, result: EvaluatorResult | EloTournamentResult):
         """Appends one result to the evaluations file.
 
@@ -998,7 +1022,7 @@ class Experiment:
         for (qid, agent), scores in rankings.items():
             ranking = [documents[qid, did] for did in scores]
             values = [score for score in scores.values() if score is not None]
-            if not self.queries[qid].add_ranking(agent, ranking, values or None, force):
+            if not self.queries[qid].add_ranking(agent, ranking, values or None, force, exist_ok=True):
                 refused.add(agent)
         if refused:
             logger.warning(
@@ -1163,7 +1187,7 @@ class Experiment:
                 logger.error(f"Invalid JSON in results cache, skipping line: {e}")
                 continue
             try:
-                if result["evaluator_name"] == "EloTournament":
+                if "qid" not in result:
                     self.elo_tournaments.append(EloTournamentResult.model_validate(result))
                     continue
                 evaluable = self.__find_evaluable(result)

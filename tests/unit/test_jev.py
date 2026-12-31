@@ -531,6 +531,19 @@ class TestJevBatching:
             evaluator.evaluate_all_evaluables(self.query("q", [0.9]))
         assert len(requests) == 1
 
+    def test_the_rubrics_option_works_for_one_document(self):
+        rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        evaluator = get_retrieval_evaluator("jev_rubric_coverage", self.provider([]), rubrics={"q": rubric})
+        query = self.query("q", [0.9])
+
+        result = asyncio.run(asyncio.wait_for(evaluator.evaluate_async(query, query.retrieved_docs["q-d0"]), 2))
+        assert result.answer.criteria_addressed == ["names_capital"]
+
+    def test_a_prompt_without_questions_raises_an_error(self):
+        call = self.provider([]).call_async(LLMInputPrompt(user_message="p=0.9", batch_key="q"), JevResponse)
+        with pytest.raises(ValueError, match="typed questions"):
+            asyncio.run(asyncio.wait_for(call, 2))
+
     def test_a_batch_size_of_one_asks_every_document_alone(self):
         requests: list[dict[str, Any]] = []
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_threads=3)

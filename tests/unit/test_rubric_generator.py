@@ -125,6 +125,17 @@ class TestRubricGenerator:
         assert [c.criterion_name for c in experiment["1"].rubric] == ["capital", "since_when"]
         assert llm_provider_mock.async_call_mocker.call_count == 1
 
+    def test_a_rubric_without_criteria_does_not_replace_the_old_one(self, llm_provider_mock, experiment):
+        for query in experiment:
+            query.rubric = _criteria()
+        llm_provider_mock.async_call_mocker = AsyncMock(
+            side_effect=lambda *_: LLMResponseType(raw_answer="", parsed_answer=RubricSchema(criteria=[]))
+        )
+
+        with pytest.raises(RuntimeError, match="without criteria"):
+            get_rubric_generator(llm_provider_mock).generate_experiment(experiment, force=True)
+        assert all(query.rubric == _criteria() for query in experiment)
+
     def test_get_rubric_generator_builds_a_config_from_kwargs(self, llm_provider_mock):
         generator = get_rubric_generator(llm_provider_mock, expert_in="geography", n_criteria=9)
         assert generator.config.expert_in == "geography"

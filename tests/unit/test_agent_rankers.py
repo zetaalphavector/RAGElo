@@ -211,6 +211,42 @@ class TestEloRanker:
         elo_ranker.run_single_game(queries[0], "agent1", "agent2", first)
         assert elo_ranker.wins == {"agent1": len(experiment)}
 
+    def test_the_number_of_parallel_games_is_limited(self, elo_ranker, experiment):
+        add_answers(experiment, "agent1", "agent2", "new")
+        running = []
+
+        class CountingJudge(Judge):
+            async def call_async(self, input, response_schema=None):
+                running.append(+1)
+                assert sum(running) <= 2
+                await asyncio.sleep(0.001)
+                running.append(-1)
+                return await super().call_async(input, response_schema)
+
+        elo_ranker.add_agent_without_games(
+            experiment, "new", get_answer_evaluator("pairwise", CountingJudge("new"), n_threads=1)
+        )
+        assert elo_ranker.total_games == elo_ranker.wins["new"] > 1
+
+    @pytest.mark.parametrize("play_with_ranker", [True, False])
+    def test_a_result_is_not_stored_for_an_answer_replaced_meanwhile(self, elo_ranker, experiment, play_with_ranker):
+        add_answers(experiment, "agent1", "agent2")
+        query = next(iter(experiment))
+
+        class ReplacingJudge(Judge):
+            async def call_async(self, input, response_schema=None):
+                experiment.add_agent_answer("Text of another answer.", "agent1", query.qid, force=True)
+                return await super().call_async(input, response_schema)
+
+        evaluator = get_answer_evaluator("pairwise", ReplacingJudge("agent1"))
+        if play_with_ranker:
+            elo_ranker.run_single_game(query, "agent1", "agent2", evaluator, experiment=experiment)
+        else:
+            evaluator.evaluate_all_evaluables(query)
+        [game] = query.pairwise_games.values()
+        assert game.agent_a_answer.text == "Text of another answer."
+        assert not game.evaluations
+
     def test_finished_games_survive_a_cancelled_run(self, elo_ranker, experiment):
         add_answers(experiment, "agent1", "new")
         judge = Judge("new")

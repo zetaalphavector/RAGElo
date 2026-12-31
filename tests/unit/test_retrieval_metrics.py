@@ -4,7 +4,7 @@ import json
 import pytest
 
 from ragelo import Criterion, Document, Experiment, RetrievedDocument
-from ragelo.measures import paired_permutation_pvalue
+from ragelo.measures import UNADDRESSED_DOC_PREFIX, paired_permutation_pvalue
 from ragelo.types.answer_formats import (
     CriterionEvaluationPointwise,
     EvaluationAnswer,
@@ -220,9 +220,53 @@ def test_the_coverage_only_counts_the_current_rubric(experiment, caplog):
     query.rubric = [Criterion(criterion_name="newest", short_question="?")]
     for metric in ("StRecall@5", "P@1"):
         caplog.clear()
-        with pytest.raises(ValueError, match="The rubric has changed"):
+        with pytest.raises(ValueError, match="Run rubric_coverage again"):
             experiment.evaluate_retrieval([metric])
         assert "Query q0: 2 of 2 documents" in caplog.text
+
+
+def test_only_the_chosen_evaluator_is_outdated(experiment, caplog):
+    old, new = ([Criterion(criterion_name=name, short_question="?")] for name in ("old", "new"))
+    query = experiment["q0"]
+    query.add_retrieved_docs([Document(qid="q0", did=did, text="t") for did in "de"], agent="a")
+    criteria = [CriterionEvaluationPointwise(criterion=old[0], reasoning="", fulfillment=True)]
+    answers = {
+        "coverage": RubricCoverageAnswerFormat(reasoning="", criteria=criteria, criteria_addressed=["old"], score=1),
+        "reasoner": RetrievalEvaluationAnswer(reasoning="", score=1),
+    }
+    for name, answer in answers.items():
+        result = RetrievalEvaluatorResult(qid="q0", did="d", evaluator_name=name, answer=answer)
+        query.add_evaluation(query.retrieved_docs["d"], result)
+    query.rubric = new
+
+    with pytest.raises(ValueError, match="Several evaluators .* coverage, reasoner"):
+        experiment.evaluate_retrieval(["P@1"])
+    experiment.evaluate_retrieval(["P@1"], retrieval_evaluator_name="reasoner")
+    assert "1 of 2 documents" in caplog.text and "rubric" not in caplog.text
+
+
+def test_a_forced_ranking_replaces_the_texts(experiment, caplog):
+    query = experiment["q0"]
+    query.add_ranking("a", [Document(qid="q0", did="d", text="old")])
+    new = Document(qid="q0", did="d", text="new")
+
+    assert query.add_ranking("a", [new])
+    assert query.retrieved_docs["d"].text == "old" and "different text" in caplog.text
+    assert query.add_ranking("a", [new], force=True)
+    assert query.retrieved_docs["d"].text == "new"
+
+
+def test_a_document_is_never_a_missed_criterion(experiment):
+    query = experiment["q0"]
+    query.rubric = [Criterion(criterion_name="fact", short_question="?")]
+    did = f"{UNADDRESSED_DOC_PREFIX}fact"
+    query.add_retrieved_doc(Document(qid="q0", did=did, text="t"), agent="a")
+    criteria = [CriterionEvaluationPointwise(criterion=query.rubric[0], reasoning="", fulfillment=False)]
+    answer = RubricCoverageAnswerFormat(reasoning="", criteria=criteria, criteria_addressed=[], score=0)
+    result = RetrievalEvaluatorResult(qid="q0", did=did, evaluator_name="rubric_coverage", answer=answer)
+    query.add_evaluation(query.retrieved_docs[did], result)
+
+    assert experiment.evaluate_retrieval(["StRecall@1"])["a"] == {"StRecall@1": 0}
 
 
 def test_a_custom_answer_can_have_subtopics(experiment):
@@ -263,6 +307,9 @@ def test_a_new_order_without_scores_is_reported(experiment, caplog):
     for documents in ([first], [first, second], [third]):
         query.add_retrieved_docs(documents, agent="a")
     assert not caplog.records
+
+    with pytest.raises(ValueError, match="2 documents but 1 scores"):
+        query.add_ranking("b", [first, second], [1.0])
 
     query.add_retrieved_docs([second, first], agent="a")
     assert "already has another ranking from agent a" in caplog.text

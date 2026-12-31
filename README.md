@@ -583,7 +583,7 @@ For a comprehensive example of how to use RAGElo, see the [docs/examples/noteboo
 - **TypeSafe:** `llm_provider="typesafe"`. It needs `pip install 'ragelo[typesafe]'` and `TYPESAFE_API_KEY`.
 - **Vercel AI Gateway:** `llm_provider="vercel-jev"`. It needs `AI_GATEWAY_API_KEY`.
 
-Jev only works with its own evaluators: `jev`, `jev_rdnam`, `jev_pairwise`, `jev_rubric_pointwise`, `jev_rubric_pairwise` and `jev_rubric_coverage`. Their results also contain `probabilities` and `confidence`.
+Jev only works with its own evaluators: `jev`, `jev_rdnam`, `jev_pairwise`, `jev_rubric_pointwise`, `jev_rubric_pairwise` and `jev_rubric_coverage`. Their results also show how certain Jev is, in `probabilities`, `probability` or `confidence`.
 
 ```python
 from ragelo import get_retrieval_evaluator

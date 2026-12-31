@@ -3,6 +3,7 @@ import math
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pytest
@@ -324,3 +325,19 @@ def test_two_processes_can_save_at_the_same_time(tmp_path):
 
     assert [process.wait(timeout=60) for process in processes] == [0, 0]
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_threads_can_save_at_the_same_time(tmp_path):
+    experiment = Experiment("saved", tmp_path / "one.json")
+    experiment.add_query("question", query_id="q")
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(lambda i: experiment.add_agent_answer("text", f"agent{i}", "q"), range(200)))
+
+    assert len(Experiment("saved", tmp_path / "one.json")["q"].answers) == 200
+
+
+def test_an_evaluator_can_have_the_name_of_a_tournament(tmp_path, llm_provider_mock):
+    evaluate(build(tmp_path / "one.json"), llm_provider_mock, name="EloTournament")
+
+    assert count(Experiment("saved", tmp_path / "one.json")) == 1

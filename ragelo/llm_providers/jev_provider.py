@@ -48,7 +48,7 @@ class JevProvider(BaseLLMProvider):
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
         """Returns a JevResponse as the parsed answer. The jev evaluators turn it into `response_schema`."""
         if input.batch_key is None or self.config.batch_size < 2:
-            return await self._request(self._state(input), self._questions(input))  # type: ignore[return-value]
+            return await self.__ask(input)  # type: ignore[return-value]
         loop = asyncio.get_running_loop()
         key = (loop, input.batch_key)
         batch = self.__waiting.setdefault(key, _Batch())
@@ -81,9 +81,7 @@ class JevProvider(BaseLLMProvider):
             with contextlib.suppress(Exception):
                 responses = await self.__ask_together(prompts)
         if not responses:
-            responses = await asyncio.gather(
-                *(self._request(self._state(p), self._questions(p)) for p in prompts), return_exceptions=True
-            )
+            responses = await asyncio.gather(*(self.__ask(prompt) for prompt in prompts), return_exceptions=True)
         for (_, future), response in zip(waiting, responses):
             if future.done():
                 continue
@@ -91,6 +89,9 @@ class JevProvider(BaseLLMProvider):
                 future.set_exception(response)
             else:
                 future.set_result(response)
+
+    async def __ask(self, prompt: LLMInputPrompt) -> LLMResponseType[JevResponse]:
+        return await self._request(self._state(prompt), self._questions(prompt))
 
     async def __ask_together(self, prompts: list[LLMInputPrompt]) -> list[LLMResponseType[JevResponse]]:
         state = {f"item_{i}": self._state(prompt) for i, prompt in enumerate(prompts)}

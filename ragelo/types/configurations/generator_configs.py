@@ -16,7 +16,7 @@ class RubricGeneratorConfig(GuidelinesConfigMixin):
         default=None,
         description="The company that the LLM works for, such as ChemCorp.",
     )
-    n_criteria: int = Field(default=5, description="The number of criteria to write.")
+    n_criteria: int = Field(default=5, ge=1, description="The number of criteria to write.")
     source: RubricSource = Field(
         default="documents",
         description="What the criteria are generated from: 'documents' (the retrieved documents of the query) "
@@ -25,6 +25,7 @@ class RubricGeneratorConfig(GuidelinesConfigMixin):
     )
     documents_limit: int = Field(
         default=20,
+        ge=1,
         description="The maximum number of retrieved documents in the prompt, best scores first. Only used with"
         " the 'documents' source.",
     )
@@ -46,7 +47,9 @@ class RubricConfigMixin(GuidelinesConfigMixin):
         default=None,
         description="The company that the judge works for, such as ChemCorp.",
     )
-    n_criteria: int = Field(default=5, description="The number of criteria to generate for a query without a rubric.")
+    n_criteria: int = Field(
+        default=5, ge=1, description="The number of criteria to generate for a query without a rubric."
+    )
     rubrics: dict[str, list[Criterion]] | None = Field(
         default=None,
         description=(
@@ -62,5 +65,6 @@ class RubricConfigMixin(GuidelinesConfigMixin):
     )
     rubric_documents_limit: int = Field(
         default=20,
+        ge=1,
         description="The maximum number of retrieved documents used to generate criteria, best scores first.",
     )

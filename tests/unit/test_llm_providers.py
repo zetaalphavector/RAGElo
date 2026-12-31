@@ -16,6 +16,23 @@ from ragelo.types.formats import LLMInputPrompt, LLMResponseType, LLMUsage
 from ragelo.types.results import RetrievalEvaluationAnswer
 
 
+@pytest.mark.parametrize("text", ["", '{"reasoning": "a long tex'])
+@pytest.mark.parametrize("provider_fixture", ["openai_provider_structured", "openai_provider_json_mode"])
+def test_the_error_of_a_cut_answer_names_the_limit(provider_fixture, request, flexible_openai_client_mock, text):
+    async def cut(**kwargs):
+        if "text_format" in kwargs and text:
+            kwargs["text_format"].model_validate_json(text)
+        return MagicMock(output_text=text, output_parsed=None)
+
+    responses = flexible_openai_client_mock.responses
+    responses.parse.side_effect = responses.create.side_effect = cut
+    provider = request.getfixturevalue(provider_fixture)
+
+    with pytest.raises(ValueError, match="higher max_tokens") as error:
+        provider(LLMInputPrompt(user_message="Evaluate."), response_schema=RetrievalEvaluationAnswer)
+    assert str(error.value).endswith(f"The answer was: {text}")
+
+
 class TestOpenAIProvider:
     """Tests for OpenAIProvider with real-world answer schemas.
 
@@ -177,7 +194,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "Failed to parse raw JSON answer" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_missing_required_field_in_json_mode_raises_error(
         self, openai_provider_json_mode, flexible_openai_client_mock
@@ -199,7 +216,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "Failed to parse raw JSON answer" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_wrong_type_from_structured_mode_raises_error(
         self, openai_provider_structured, flexible_openai_client_mock
@@ -222,7 +239,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "OpenAI failed to parse response" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_json_mode_leaves_the_prompt_messages_untouched(self, openai_provider_json_mode):
         prompt = LLMInputPrompt(messages=[{"role": "user", "content": "Evaluate this document."}])

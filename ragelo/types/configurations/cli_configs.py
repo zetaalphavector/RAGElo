@@ -115,6 +115,7 @@ class CLIConfig(BaseCLIConfig):
 
     n_games_per_query: int = Field(
         default=100,
+        ge=1,
         description="The maximum number of games for each query. Each game needs two LLM calls, one for each order of "
         "the answers.",
     )

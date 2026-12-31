@@ -70,6 +70,7 @@ class PairwiseEvaluatorConfig(ContextConfigMixin, BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
     n_games_per_query: int = Field(
         default=100,
+        ge=1,
         description="The maximum number of games for each query. Each game needs two LLM calls, one for each order of "
         "the answers.",
     )
@@ -186,6 +187,7 @@ class RubricPairwiseEvaluatorConfig(RubricEvaluatorConfigBase, PairwiseEvaluator
     )
     max_evidence_tokens: int = Field(
         default=2000,
+        ge=1,
         description="The maximum length of the evidence in the prompt, in characters and not in tokens.",
     )
     preserve_d: bool = Field(

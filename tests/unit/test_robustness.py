@@ -6,7 +6,7 @@ import time
 
 import pytest
 
-from ragelo import Criterion, Experiment, get_answer_evaluator, get_retrieval_evaluator
+from ragelo import Criterion, Document, Experiment, get_answer_evaluator, get_retrieval_evaluator
 from ragelo.types.answer_formats import RubricSchema
 from ragelo.types.formats import LLMResponseType
 
@@ -184,3 +184,28 @@ def test_trec_files_are_complete_or_refused(tmp_path):
     experiment.add_retrieved_doc("text", "q0", "with space", agent="a")
     with pytest.raises(ValueError, match="with space"):
         experiment.get_runs(output_path=tmp_path / "runs")
+
+
+def test_empty_columns_at_the_end_are_ignored(tmp_path):
+    path = tmp_path / "documents.csv"
+    path.write_text("qid,did,document,year,,\nq0,z,one,2020,,\n")
+    experiment = build()
+
+    experiment.add_documents_from_csv(str(path))
+
+    assert experiment["q0"].retrieved_docs["z"].metadata == {"year": "2020"}
+
+
+@pytest.mark.parametrize("did", ["d ", " d", "", "a b"])
+def test_an_id_that_a_trec_file_cannot_store_is_refused(tmp_path, did):
+    experiment = build()
+    experiment["q0"].add_retrieved_doc(Document(qid="q0", did=did, text="t"), agent="a")
+
+    with pytest.raises(ValueError, match="TREC file cannot store it"):
+        experiment.get_runs(output_path=tmp_path / "runs")
+
+
+@pytest.mark.parametrize("n_games", [0, -1])
+def test_the_number_of_games_is_positive(llm_provider_mock, n_games):
+    with pytest.raises(ValueError, match="n_games_per_query"):
+        get_answer_evaluator("pairwise", llm_provider_mock, n_games_per_query=n_games)

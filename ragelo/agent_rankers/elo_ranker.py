@@ -13,7 +13,7 @@ import numpy as np
 from ragelo.agent_rankers.base_agent_ranker import AgentRanker, AgentRankerFactory
 from ragelo.types import EloTournamentResult, Experiment
 from ragelo.types.configurations import EloAgentRankerConfig
-from ragelo.types.evaluables import AgentAnswer, Document, PairwiseGame
+from ragelo.types.evaluables import AgentAnswer, Document
 from ragelo.types.query import Query
 from ragelo.types.results import PairwiseGameEvaluatorResult
 from ragelo.types.types import AgentRankerTypes
@@ -140,12 +140,11 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             raise ValueError(f"Agent {agent_b} not found in query")
 
         if retrieval_evaluator:
-            await retrieval_evaluator.evaluate_all_evaluables_async(query, n_threads=10)
+            await retrieval_evaluator.evaluate_all_evaluables_async(query)
             if experiment:
                 experiment.save()
 
-        evaluation = await answer_evaluator._evaluate_one(query, self.__get_game(query, agent_a, agent_b))
-        self.__store_result(query, evaluation, experiment)
+        evaluation = await self.__play(query, agent_a, agent_b, answer_evaluator, experiment)
         if experiment is not None:
             self.__calculate_ratings(experiment, answer_evaluator.name)
         else:
@@ -154,18 +153,22 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             self.__calculate_ratings([query], answer_evaluator.name, other_games)
         return evaluation
 
-    @staticmethod
-    def __get_game(query: Query, agent_a: str, agent_b: str) -> PairwiseGame:
-        return query.get_pairwise_game(agent_a, agent_b) or query.add_pairwise_game(agent_a, agent_b)
-
-    def __store_result(
-        self, query: Query, evaluation: PairwiseGameEvaluatorResult, experiment: Experiment | None
-    ) -> None:
-        game = self.__get_game(query, evaluation.agent_a, evaluation.agent_b)
+    async def __play(
+        self,
+        query: Query,
+        agent_a: str,
+        agent_b: str,
+        answer_evaluator: BaseAnswerEvaluator,
+        experiment: Experiment | None,
+    ) -> PairwiseGameEvaluatorResult:
+        """Evaluates one game and stores the result."""
+        game = query.get_pairwise_game(agent_a, agent_b) or query.add_pairwise_game(agent_a, agent_b)
+        evaluation = await answer_evaluator._evaluate_one(query, game)
         if experiment is None:
             query.add_evaluation(game, evaluation, exist_ok=True, force=True)
         else:
             experiment.add_evaluation((query, game), evaluation, exist_ok=True, force=True, should_print=False)
+        return evaluation
 
     def __count_game(self, agent_a: str, agent_b: str, winner: str) -> None:
         self.total_games += 1
@@ -287,17 +290,18 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             games = [(query, opponent) for query, opponent in games if new_agent in query.answers]
         if retrieval_evaluator:
             for query in {query.qid: query for query, _ in games}.values():
-                await retrieval_evaluator.evaluate_all_evaluables_async(query, n_threads=10)
+                await retrieval_evaluator.evaluate_all_evaluables_async(query)
             experiment.save()
 
+        semaphore = asyncio.Semaphore(answer_evaluator.config.n_threads)
         with get_pbar(len(games), self.config.rich_print, desc="Playing games") as pbar:
 
             async def play(query: Query, opponent: str) -> None:
-                try:
-                    game = self.__get_game(query, new_agent, opponent)
-                    self.__store_result(query, await answer_evaluator._evaluate_one(query, game), experiment)
-                except ValueError as error:
-                    logger.warning(str(error))
+                async with semaphore:
+                    try:
+                        await self.__play(query, new_agent, opponent, answer_evaluator, experiment)
+                    except ValueError as error:
+                        logger.warning(str(error))
                 pbar.update()
 
             await asyncio.gather(*(play(query, opponent) for query, opponent in games))

@@ -55,7 +55,7 @@ def read_csv(
     with open(file_path, encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f, strict=True)
         header = reader.fieldnames or []
-        if repeated := {name for name in header if header.count(name) > 1}:
+        if repeated := {name for name in header if name and header.count(name) > 1}:
             raise ValueError(f"{file_path} has several columns named {', '.join(sorted(repeated))}.")
         found = {}
         for key, names in columns.items():
@@ -79,7 +79,9 @@ def read_csv(
             for key in ("did", "agent"):
                 if values.get(key) == "" and key not in optional:
                     raise ValueError(f"Line {line} of {file_path} has no value for {found[key]}.")
-            result.append((values, {name: value for name, value in row.items() if name not in found.values()}))
+            result.append(
+                (values, {name: value for name, value in row.items() if name and name not in found.values()})
+            )
     return result
 
 

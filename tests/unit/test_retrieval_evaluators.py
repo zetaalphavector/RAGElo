@@ -593,12 +593,12 @@ class TestRubricCoverageEvaluator:
             llm_provider=llm_provider_mock,
         )
 
-        with pytest.raises(RuntimeError, match="2 queries have no rubric") as caught:
+        with pytest.raises(RuntimeError, match="2 rubrics were not generated") as caught:
             evaluator.evaluate_experiment(experiment)
         assert caught.value.__cause__ is not None
 
         experiment["0"].reference_answer = "Brasilia, since 1960."
-        with pytest.warns(UserWarning, match="1 queries have no rubric"):
+        with pytest.warns(UserWarning, match="1 rubrics were not generated"):
             evaluator.evaluate_experiment(experiment)
         evaluated = {query.qid: [len(d.evaluations) for d in query.retrieved_docs.values()] for query in experiment}
         assert set(evaluated["0"]) == {1}
@@ -645,6 +645,20 @@ class TestRubricCoverageEvaluator:
 
         evaluator.evaluate(query, query.retrieved_docs["0"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
+
+    def test_a_judgement_with_another_rubric_and_no_fingerprint_is_replaced(self, llm_provider_mock, experiment):
+        query = experiment["0"]
+        query.rubric = self._rubric()
+        evaluator = get_retrieval_evaluator("rubric_coverage", llm_provider_mock, expert_in="geography")
+        result = evaluator.evaluate(query, query.retrieved_docs["0"])
+        result.fingerprint = None
+        query.add_evaluation(query.retrieved_docs["0"], result, force=True, exist_ok=True)
+
+        evaluator.evaluate(query, query.retrieved_docs["0"])
+        assert llm_provider_mock.async_call_mocker.call_count == 1
+        query.rubric = query.rubric[:1]
+        evaluator.evaluate(query, query.retrieved_docs["0"])
+        assert llm_provider_mock.async_call_mocker.call_count == 2
 
 
 class TestDomainExpertEvaluator:
