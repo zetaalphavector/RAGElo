@@ -4,31 +4,31 @@ RAGElo separates evaluation into three layers. The split follows the TREC lineag
 (`trec_eval` → `pytrec_eval` → `ir_measures`), where a judgment is inert data and a metric is a
 pure function of qrels and runs, with no notion of who produced the labels.
 
-1. **Artifacts** — the data an evaluation is grounded in: queries, reference answers, and the
-   rubric a complete answer must satisfy. Owned, versioned and reviewed by a human. A judge must
-   never be able to regenerate the artifact it is scored against, or the evaluation reduces to two
-   LLM approaches agreeing with each other. Generators produce artifacts; they are not judges, and
+1. **Artifacts:** the data an evaluation is grounded in (queries, reference answers, and the
+   rubric a complete answer must satisfy). Owned, versioned and reviewed by a human. An evaluator must
+   never be able to regenerate the artifact that it evaluates against, or the evaluation reduces to two
+   LLM approaches agreeing with each other. Generators produce artifacts; they are not evaluators, and
    they run before evaluating rather than inside it.
-2. **Judges** — read artifacts, ask an LLM, and write a typed judgment onto an evaluable. A judge's
+2. **Evaluators:** read artifacts, ask an LLM, and write a typed judgment onto an evaluable. An evaluator's
    identity is its name, so adding one should be cheap.
-3. **Measures** — turn judgments into numbers. They know about qrels and runs, never about which
-   judge produced them.
+3. **Measures:** turn judgments into numbers. They know about qrels and runs, never about which
+   evaluator produced them.
 
-Each crossing between layers is a declared contract rather than an inference, so that adding a
-judge does not ripple into the metrics layer.
+Each crossing between layers is a declared contract rather than an inference, so that adding an
+evaluator does not ripple into the metrics layer.
 
 ```mermaid
 flowchart TB
-    subgraph artifacts["Layer 1 · Artifacts — data a human owns and reviews"]
+    subgraph artifacts["Layer 1 · Artifacts: data a human owns and reviews"]
         query["Query<br/>qid · query · metadata<br/>reference_answer"]
-        rubric["Query.rubric — a Criterion list<br/>criterion_name · short_question<br/>evidence · weight"]
+        rubric["Query.rubric: a Criterion list<br/>criterion_name · short_question<br/>evidence · weight"]
         generator["RubricGenerator<br/>source = documents or reference_answer"]
         query --- rubric
         query -->|"reference_answer or retrieved_docs"| generator
         generator -->|"writes, once per query"| rubric
     end
 
-    subgraph judges["Layer 2 · Judges — LLM machinery"]
+    subgraph evaluators["Layer 2 · Evaluators: LLM machinery"]
         retrieval["BaseRetrievalEvaluator<br/>reasoner · domain_expert · RDNAM<br/>few_shot · custom_prompt · rubric_coverage"]
         answer["BaseAnswerEvaluator<br/>pairwise · rubric_pointwise<br/>rubric_pairwise · custom_prompt"]
         format["answer_format<br/>the schema asked of the LLM"]
@@ -39,7 +39,7 @@ flowchart TB
         answer --> stored
     end
 
-    subgraph measures["Layer 3 · Measures — pure functions of qrels and runs"]
+    subgraph measures["Layer 3 · Measures: pure functions of qrels and runs"]
         flat["get_qrels<br/>qid → did → relevance"]
         subtopic["get_rubric_qrels<br/>Qrel with iteration = subtopic"]
         runs["get_runs<br/>agent → qid → did → score"]
@@ -53,7 +53,7 @@ flowchart TB
         runs --> cmp
     end
 
-    rubric -->|"judges read it, never invent it"| retrieval
+    rubric -->|"evaluators read it, never invent it"| retrieval
     rubric --> answer
     stored -->|"GradedJudgment.relevance"| flat
     stored -->|"SubtopicJudgment.subtopics"| subtopic
@@ -63,16 +63,16 @@ flowchart TB
 
 | crossing | contract | why it is not an inference |
 |---|---|---|
-| artifact → judge | `Query.rubric` | A rubric on the query is persisted, reviewable, and shared by every judge that grades against it, rather than being private to one evaluator instance. |
+| artifact → evaluator | `Query.rubric` | A rubric on the query is persisted, reviewable, and shared by every evaluator that grades against it, rather than being private to one evaluator instance. |
 | caller → experiment | `Experiment.add_query` idempotence | Re-adding an existing query keeps the stored query and everything accumulated on it (documents, rubric, evaluations); `force=True` replaces it. A harness can re-declare its query set every run without discarding paid-for judgements or keeping documents retrieved for a since-edited query. |
 | retriever → experiment | the `Retriever` protocol returning `RetrievedDocument`s | `run_retrievers` records the mapping key as the agent name and pools by `did`, so one judgement serves every system that surfaced the document. A `did` arriving with different text raises rather than silently merging two corpora. |
 | generator → artifact | `_prepare_experiment` / `_prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any evaluation starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
 | inputs → judgment | `EvaluatorResult.fingerprint` | A judgment is only valid for the inputs behind it. The fingerprint is a hash of the prompts, the response schema, the model, the rubric and the built-in criteria. A run evaluates again only what has another fingerprint. Documents in the prompt count too: if new documents enter the prompt of a game, that game is evaluated again. |
 | judgment → storage slot | `Query.add_evaluation` | An evaluable keeps one judgment per evaluator. A judgment with the same fingerprint replaces the stored one only with `force=True`. The results file keeps the older ones too, and a reload takes the last one. A judgment without a fingerprint comes from a version before 0.8.0, and is reused. A failed judgment never replaces another one. |
-| judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so it cannot say what one judge asks for. `result_type` in the config replaces `answer_format`. |
-| judge → storage | the `answer_format` tag plus `EvaluatorResult.answer_formats` | Structural matching cannot separate formats where one declares a superset of another's fields. A custom format has the tag of the format it extends, or an empty one. Its class is unknown when a file is loaded, so the answer loads as the closest built-in format and keeps the extra fields as attributes. |
-| judgment → measure | `GradedJudgment` / `SubtopicJudgment` | The metrics layer asks a judgment what it contributes. A judge with a new payload needs no change in `get_qrels` or `get_rubric_qrels`. |
-| judgment → aggregate | computed fields on the rubric answer formats | `average_score`, `agent_a_wins`, `winner` and `margin` are pure functions of the per-criterion verdicts, so a judge cannot store an aggregate that contradicts the criteria it recorded. They still serialize, so consumers read them as before. |
+| evaluator → LLM | `answer_format` on the evaluator | A result class is shared by every evaluator writing to the same evaluable, so it cannot say what one evaluator asks for. `result_type` in the config replaces `answer_format`. |
+| evaluator → storage | the `answer_format` tag plus `EvaluatorResult.answer_formats` | Structural matching cannot separate formats where one declares a superset of another's fields. A custom format has the tag of the format it extends, or an empty one. Its class is unknown when a file is loaded, so the answer loads as the closest built-in format and keeps the extra fields as attributes. |
+| judgment → measure | `GradedJudgment` / `SubtopicJudgment` | The metrics layer asks a judgment what it contributes. An evaluator with a new payload needs no change in `get_qrels` or `get_rubric_qrels`. |
+| judgment → aggregate | computed fields on the rubric answer formats | `average_score`, `agent_a_wins`, `winner` and `margin` are pure functions of the per-criterion verdicts, so an evaluator cannot store an aggregate that contradicts the criteria it recorded. They still serialize, so consumers read them as before. |
 
 ### Declaring a query twice is normal
 
@@ -123,7 +123,7 @@ use it. An answer without context gets the plain prompt.
 - **Quoting:** documents, tools and agents are not trusted. Each line of their text starts with `| `, names included.
   They cannot fake a heading or a cut marker.
 - **Known gap:** the question and the answer are not quoted. They can contain a fake `[Context]` line or cut marker.
-  The system prompt tells the judge how to spot a fake. A judge can ignore that.
+  The system prompt tells the judge how to spot a fake. The judge can ignore that.
 - **Cutting:** only the prompt is cut. The stored text stays whole. The limit is in characters, because each provider
   counts tokens in its own way.
 - **Jev:** it sees the context without the rules. The provider sends the system prompt only for questions that have no
@@ -131,7 +131,7 @@ use it. An answer without context gets the plain prompt.
 
 ### Aggregates are derived, not evaluated
 
-A judge records one verdict per criterion and nothing else. Everything above that (`average_score`
+The judge returns one verdict per criterion and nothing else. Everything above that (`average_score`
 for pointwise, the win totals, `winner`, `margin` and `mean_confidence` for pairwise) is a
 `@computed_field` over `criteria`.
 
@@ -178,5 +178,5 @@ so the summary cannot contradict the per-query record it ships with.
 
 ## Where the layers still leak
 
-- **The built-in judge prompts ignore `Query.reference_answer`.** A gold answer reaches `reasoner`
+- **The built-in prompts ignore `Query.reference_answer`.** A gold answer reaches `reasoner`
   and `domain_expert` only through a `{{ query.metadata.<key> }}` convention in a custom prompt.

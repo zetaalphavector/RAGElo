@@ -29,7 +29,7 @@ class Query(BaseModel):
             retrieval-evaluation literature as a nugget bank. Shared by every evaluator that grades
             against it: `rubric_coverage` over retrieved documents, `rubric_pointwise` and
             `rubric_pairwise` over agent answers.
-        reference_answer Optional[str]: A known-correct answer to the query, for judges and rubric
+        reference_answer Optional[str]: A known-correct answer to the query, for evaluators and rubric
             generators that grade against a gold answer.
         retrieved_docs dict[str, Document]: A dictionary of retrieved documents, where the key is the document ID.
         answers dict[str, AgentAnswer]: The agent answers, where the key is the name of the agent.

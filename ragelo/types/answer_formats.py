@@ -61,8 +61,8 @@ def swap_pairwise_labels(text: str) -> str:
 class GradedJudgment(Protocol):
     """A judgment that contributes a relevance label to qrels.
 
-    The metrics layer consumes this rather than reaching into a concrete answer format, so a judge
-    with a new payload needs no change there. `None` means the judgment carries no usable label and
+    The metrics layer consumes this rather than reaching into a concrete answer format, so an
+    evaluator with a new payload needs no change there. `None` means the judgment carries no usable label and
     the document stays without a label.
     """
 
