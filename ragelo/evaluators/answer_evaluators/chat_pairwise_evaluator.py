@@ -84,20 +84,6 @@ class ChatPairwiseEvaluator(PairwiseAnswerEvaluator):
         [The End of Conversation with Assistant B]""")
 
     def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
-        documents = self._filter_documents(query)
         if not game.agent_a_answer.conversation or not game.agent_b_answer.conversation:
             raise ValueError("The conversation of the agents cannot be empty for the chat_pairwise evaluator")
-
-        context = {
-            "factors": self.config.factors,
-            "query": query,
-            "documents": documents,
-            "game": game,
-            "doc": self.config.include_raw_documents,
-            "annotation": self.config.include_relevance_score,
-            "reasoning": self.config.include_relevance_reasoning,
-        }
-        return LLMInputPrompt(
-            system_prompt=self.system_prompt.render(**context),
-            user_message=self.user_prompt.render(**context),
-        )
+        return super()._build_message_pairwise(query, game)

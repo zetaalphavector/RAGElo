@@ -1,6 +1,8 @@
 import itertools
 import random
+from typing import Any
 
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, BaseAnswerEvaluator
 from ragelo.types.answer_formats import EvaluationAnswer, PairwiseEvaluationAnswer
 from ragelo.types.configurations import PairwiseEvaluatorConfig
@@ -131,20 +133,23 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
                 return self._get_conversation_prefix(answer.conversation)
         return []
 
-    def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
-        documents = self._filter_documents(query)
-        is_conversation = bool(game.agent_a_answer.conversation or game.agent_b_answer.conversation)
-        context = {
+    def _prompt_variables(self, query: Query, game: PairwiseGame) -> dict[str, Any]:
+        return {
             "factors": self.config.factors,
             "query": query,
-            "documents": documents,
+            "documents": self._filter_documents(query),
             "game": game,
             "doc": self.config.include_raw_documents,
             "annotation": self.config.include_relevance_score,
             "reasoning": self.config.include_relevance_reasoning,
-            "is_conversation": is_conversation,
+            "is_conversation": bool(game.agent_a_answer.conversation or game.agent_b_answer.conversation),
         }
-        return LLMInputPrompt(
-            system_prompt=self.system_prompt.render(**context),
-            user_message=self.user_prompt.render(**context),
+
+    def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
+        variables = self._prompt_variables(query, game)
+        prompt = LLMInputPrompt(
+            system_prompt=self.system_prompt.render(**variables),
+            user_message=self.user_prompt.render(**variables),
         )
+        answers = {"Assistant A": game.agent_a_answer, "Assistant B": game.agent_b_answer}
+        return add_context(prompt, [], answers, self.config.max_context_chars)

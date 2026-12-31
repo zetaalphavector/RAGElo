@@ -5,7 +5,7 @@ from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
 
 from ragelo.types.answer_formats import PairwiseEvaluationAnswer, RubricAnswerFormat, RubricPointwiseAnswerFormat
-from ragelo.types.configurations.base_configs import BaseEvaluatorConfig
+from ragelo.types.configurations.base_configs import BaseConfig, BaseEvaluatorConfig
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.evaluables import Document
 from ragelo.types.types import AnswerEvaluatorTypes
@@ -49,7 +49,16 @@ class BaseAnswerEvaluatorConfig(BaseEvaluatorConfig):
         return prompt
 
 
-class PairwiseEvaluatorConfig(BaseAnswerEvaluatorConfig):
+class ContextConfigMixin(BaseConfig):
+    max_context_chars: int = Field(
+        default=60_000,
+        gt=0,
+        description="How much context the judge sees, in characters. Tool calls and files each get this limit. In the "
+        "rubric evaluators, the documents get it too. Longer text is cut.",
+    )
+
+
+class PairwiseEvaluatorConfig(ContextConfigMixin, BaseAnswerEvaluatorConfig):
     evaluator_name: AnswerEvaluatorTypes = AnswerEvaluatorTypes.PAIRWISE
     n_games_per_query: int = Field(default=100, description="Maximum number of games to generate for each query")
     factors: str | None = Field(
@@ -131,7 +140,7 @@ class PairwiseDomainExpertEvaluatorConfig(PairwiseEvaluatorConfig):
     )
 
 
-class RubricEvaluatorConfigBase(RubricConfigMixin, BaseAnswerEvaluatorConfig):
+class RubricEvaluatorConfigBase(RubricConfigMixin, ContextConfigMixin, BaseAnswerEvaluatorConfig):
     evidence_recall: bool = Field(
         default=False, description="Add a criterion for how much of the evidence is in the answer."
     )
@@ -149,12 +158,6 @@ class RubricEvaluatorConfigBase(RubricConfigMixin, BaseAnswerEvaluatorConfig):
     )
     citation_quality_weight: float = Field(
         default=1.0, description="Weight for the citation quality criterion in the final score."
-    )
-    max_context_chars: int = Field(
-        default=60_000,
-        gt=0,
-        description="How much context the judge sees, in characters. Documents, tool calls and files each get this "
-        "limit. Longer text is cut.",
     )
 
 

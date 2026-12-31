@@ -281,9 +281,10 @@ result = evaluator.evaluate(query, answer)
 
 - **Documents:** set `include_raw_documents=True` to show the documents of the query. `document_filter` and `document_relevance_threshold` still apply. If two documents have the same id, only one is shown.
 - **Tool calls and files:** the judge sees them when the answer has them. Use `None` if you did not record them. Use `[]` if there were none.
+- **Other evaluators:** all the pairwise evaluators show the tool calls and the files too. With `custom_prompt`, add them to your prompt, for example with `{{ answer.tool_calls }}` and `{{ answer.files }}`.
 - **Long text:** RAGElo cuts it and tells the judge. Documents, tool calls and files can each have 60,000 characters. Change this with `max_context_chars`. Headings are not counted.
 - **Agent names:** RAGElo does not show them. If your own texts contain a name, the judge can see it. A conversation shows the sender of each message.
-- **Jev:** its rubric evaluators show the context, but not the rules that explain it.
+- **Jev:** its rubric evaluators show the context, but not the rules that explain it. `jev` does not show tool calls and files.
 
 To change a stored answer, pass the changed answer to `experiment.add_agent_answer(..., force=True)`. The next run evaluates it again.
 

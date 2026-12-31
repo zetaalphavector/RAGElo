@@ -6,7 +6,7 @@ from ragelo.utils import string_to_template
 
 CONTEXT_RULES = string_to_template("""
     ## Context
-    The user message ends with the context that was recorded for this question. Use it when a criterion needs it.
+    The user message ends with the context that was recorded for this question. Use it when the evaluation needs it.
     - Document: a document that was supplied with the question.
     - Tool Call: a call made by the agent, in order, with its input and its result.
     - Written File: a note or a document written by the agent. Evaluate it as part of the agent's work.

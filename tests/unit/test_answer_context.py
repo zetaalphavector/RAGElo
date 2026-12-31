@@ -9,7 +9,7 @@ from ragelo import Experiment, get_answer_evaluator
 from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.types.answer_formats import Criterion, RetrievalEvaluationAnswer
-from ragelo.types.evaluables import AgentAnswer, Document, ToolCall
+from ragelo.types.evaluables import AgentAnswer, ChatMessage, Document, ToolCall
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
 from ragelo.types.results import RetrievalEvaluatorResult
@@ -163,6 +163,35 @@ class TestAnswerContext:
                 assert f"[{label}, Tool Call 1] | t_{name}\n" in context_of(prompt)
                 assert f"[{label}, Written File 1] | n\n| from {name}" in context_of(prompt)
             assert not re.search("(alpha|zeta)-agent", f"{prompt.system_prompt}{prompt.user_message}")
+
+    @pytest.mark.parametrize("name", ["pairwise", "domain_expert", "custom_pairwise", "chat_pairwise"])
+    def test_a_pairwise_judge_sees_the_context_of_both_agents(self, llm_provider_mock, name):
+        options = {
+            "domain_expert": {"expert_in": "Finance"},
+            "custom_pairwise": {
+                "user_prompt": "{{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
+            },
+        }.get(name, {})
+        alpha, zeta = (
+            AgentAnswer(
+                qid="q",
+                agent=agent,
+                conversation=[ChatMessage(sender="assistant", content="Done.")],
+                tool_calls=[ToolCall(name=f"t_{agent}", input="")],
+                files=[Document(qid="q", did="n", text=f"from {agent}")],
+            )
+            for agent in ("alpha", "zeta")
+        )
+
+        evaluator = get_answer_evaluator(name, llm_provider_mock, **options)
+        evaluator.evaluate(make_query(), answer_a=alpha, answer_b=zeta)
+
+        prompts = [call.args[0] for call in llm_provider_mock.async_call_mocker.call_args_list]
+        for prompt, (first, second) in zip(prompts, [("alpha", "zeta"), ("zeta", "alpha")], strict=True):
+            assert "## Context" in prompt.system_prompt
+            for label, agent in (("Assistant A", first), ("Assistant B", second)):
+                assert f"[{label}, Tool Call 1] | t_{agent}\n" in context_of(prompt)
+                assert f"[{label}, Written File 1] | n\n| from {agent}" in context_of(prompt)
 
 
 class TestUntrustedContext:

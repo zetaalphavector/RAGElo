@@ -1,8 +1,9 @@
+from typing import Any
+
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory
 from ragelo.evaluators.answer_evaluators.pairwise_evaluator import PairwiseAnswerEvaluator
 from ragelo.types.configurations import PairwiseDomainExpertEvaluatorConfig
 from ragelo.types.evaluables import PairwiseGame
-from ragelo.types.formats import LLMInputPrompt
 from ragelo.types.query import Query
 from ragelo.types.types import AnswerEvaluatorTypes
 from ragelo.utils import string_to_template
@@ -49,23 +50,9 @@ class PairwiseDomainExpertEvaluator(PairwiseAnswerEvaluator):
         Then, you should compare the two {% if is_conversation %}conversations{% else %}responses{% endif %} and provide a short explanation on their differences, explaining in which aspects each {% if is_conversation %}conversation{% else %}answer{% endif %} is better or worst than the other. 
         After providing your explanation, output your final verdict by strictly following his format: "A" if assistant A is better, "B" if assistant B is better, or "C" for a tie.""")
 
-    def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
-        documents = self._filter_documents(query)
-        is_conversation = bool(game.agent_a_answer.conversation or game.agent_b_answer.conversation)
-        context = {
-            "factors": self.config.factors,
-            "query": query,
-            "documents": documents,
-            "game": game,
-            "doc": self.config.include_raw_documents,
-            "annotation": self.config.include_relevance_score,
+    def _prompt_variables(self, query: Query, game: PairwiseGame) -> dict[str, Any]:
+        return {
+            **super()._prompt_variables(query, game),
             "expert_in": self.config.expert_in,
             "company": self.config.company,
-            "reasoning": self.config.include_relevance_reasoning,
-            "is_conversation": is_conversation,
         }
-
-        return LLMInputPrompt(
-            system_prompt=self.system_prompt.render(**context),
-            user_message=self.user_prompt.render(**context),
-        )

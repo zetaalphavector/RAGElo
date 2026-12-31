@@ -117,8 +117,9 @@ handles errors for both rubric evaluators.
 
 ### The context of an answer is quoted, cut and appended in one place
 
-`add_context` adds the documents, tool calls and written files at the end of the prompt. Only the rubric evaluators
-use it. An answer without context gets the plain prompt.
+`add_context` adds the documents, tool calls and written files at the end of the prompt. The rubric evaluators and
+the pairwise evaluators use it. The pairwise evaluators without a rubric pass no documents, because their prompts
+already have a place for them. An answer without context gets the plain prompt.
 
 - **Quoting:** documents, tools and agents are not trusted. Each line of their text starts with `| `, names included.
   They cannot fake a heading or a cut marker.
@@ -126,8 +127,7 @@ use it. An answer without context gets the plain prompt.
   The system prompt tells the judge how to spot a fake. The judge can ignore that.
 - **Cutting:** only the prompt is cut. The stored text stays whole. The limit is in characters, because each provider
   counts tokens in its own way.
-- **Jev:** it sees the context without the rules. The provider sends the system prompt only for questions that have no
-  instructions, and the Jev rubric evaluators always set them.
+- **Jev:** the Jev rubric evaluators send the context without the rules. The provider sends the system prompt only for questions that have no instructions, and these evaluators always set them. `jev_pairwise` sends the rules.
 
 ### Aggregates are derived, not evaluated
 
