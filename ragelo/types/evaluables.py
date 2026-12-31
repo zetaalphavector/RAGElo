@@ -139,10 +139,8 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
 
     @property
     def evaluation(self):
-        """Returns the first available evaluation for backwards compatibility with templates."""
-        if not self.evaluations:
-            return None
-        return next(iter(self.evaluations.values()))
+        """Returns the first evaluation that did not fail."""
+        return next((evaluation for evaluation in self.evaluations.values() if not evaluation.failed), None)
 
     @staticmethod
     def assemble_documents(

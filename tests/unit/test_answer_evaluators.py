@@ -449,7 +449,7 @@ class TestBidirectionalPairwise:
             get_answer_evaluator(name, llm_provider_mock).evaluate("What is the capital of France?", **answers)
 
     @pytest.mark.parametrize("failing_order", [0, 1])
-    def test_a_game_with_a_failed_answer_order_is_not_stored_and_is_evaluated_again(
+    def test_a_game_with_a_failed_answer_order_failed_and_is_evaluated_again(
         self, failing_order, llm_provider_mock, experiment, pairwise_answer_eval_config
     ):
         """One answer order alone would decide the game without the position-bias control, and being
@@ -466,7 +466,7 @@ class TestBidirectionalPairwise:
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=first_run)
         evaluator.evaluate_experiment(experiment)
         game = next(iter(experiment["0"].pairwise_games.values()))
-        assert game.evaluations == {}
+        assert game.evaluations["pairwise"].failed
 
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=responses)
         evaluator.evaluate_experiment(experiment)

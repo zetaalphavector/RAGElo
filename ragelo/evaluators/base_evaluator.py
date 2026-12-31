@@ -68,16 +68,15 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
     def evaluate_experiment(self, experiment: Experiment, n_threads: int | None = None) -> list[EvaluatorResult]:
         """Evaluates everything without a current evaluation.
 
-        The evaluations are stored in the experiment and a failed call does not stop the others. A warning
-        at the end tells the user how many evaluations failed.
+        The evaluations are stored in the experiment, also the failed ones. A failed call does not stop the
+        others. A warning at the end tells the user how many evaluations failed.
 
         Args:
             experiment: The experiment to evaluate.
             n_threads: The number of parallel LLM calls. Defaults to `config.n_processes`.
 
         Returns:
-            The failed results. `exception` contains the error, or `None` if the judge returned no answer.
-            Run the evaluator again to retry them.
+            The failed results. `exception` contains the error. Run the evaluator again to retry them.
         """
         failures, n_evaluated = call_async_fn(self.__evaluate_experiment, experiment, n_threads)
         return self._warn_about_failures(failures, n_evaluated)
@@ -112,8 +111,10 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
 
     def _warn_about_failures(self, failures: list[EvaluatorResult], n_evaluated: int) -> list[EvaluatorResult]:
         if failures:
-            error = failures[0].exception or "The judge returned no answer"
-            warnings.warn(f"{len(failures)} of {n_evaluated} evaluations failed. First error: {error}", stacklevel=3)
+            warnings.warn(
+                f"{len(failures)} of {n_evaluated} evaluations failed. First error: {failures[0].exception}",
+                stacklevel=3,
+            )
         return failures
 
     async def __evaluate_experiment(
@@ -160,8 +161,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             pbar.update()
             if result.failed:
                 failures.append(result)
-            else:
-                store(pair, result)
+            store(pair, result)
 
         with get_pbar(
             len(pending_pairs),
@@ -197,8 +197,9 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
         """Returns the result or raises its error."""
         result = await self._evaluate_pair(query, evaluable)
         if result.failed:
-            error = result.exception or "The judge returned no answer"
-            raise ValueError(f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {error}")
+            raise ValueError(
+                f"Failed to evaluate query {query.qid}, {self._get_identifiers(evaluable)}: {result.exception}"
+            )
         return result
 
     async def _evaluate_pair(self, query: Query, evaluable: Evaluable) -> T_Result:
@@ -244,7 +245,7 @@ class BaseEvaluator(ABC, Generic[T_Config, T_Result]):
             **fields,
         )
 
-    async def _call_judge(self, query: Query, prompt: LLMInputPrompt) -> tuple[BaseModel | None, LLMUsage | None]:
+    async def _call_judge(self, query: Query, prompt: LLMInputPrompt) -> tuple[BaseModel, LLMUsage | None]:
         """Returns the answer and the tokens of one call."""
         response = await self.llm_provider.call_async(prompt, self._resolve_response_schema(prompt))
         return self._process_answer(response, query).parsed_answer, response.usage

@@ -82,13 +82,18 @@ class Dataset(ABC, Generic[T_Evaluator, T_Outcome]):
         results_dir.mkdir(parents=True, exist_ok=True)
         experiment = self.to_experiment(experiment_name, save_path=str(results_dir / f"{experiment_name}.json"))
         name = evaluator.name
-        n_cached = sum(name in item.evaluations for item in self.items(experiment))
+        n_cached = self.__count_evaluations(experiment, name)
         started = clock()
         evaluator.evaluate_experiment(experiment)
         seconds = clock() - started
-        n_evaluated = sum(name in item.evaluations for item in self.items(experiment))
+        n_evaluated = self.__count_evaluations(experiment, name)
         run = Run(n_evaluated - n_cached, seconds, evaluator.config.n_processes, self.calls_per_evaluation)
         return self.outcome(experiment, evaluator, record(results_dir / f"{experiment_name}_throughput.json", run))
+
+    def __count_evaluations(self, experiment: Experiment, name: str) -> int:
+        """Counts the valid evaluations."""
+        evaluations = [item.evaluations.get(name) for item in self.items(experiment)]
+        return sum(evaluation is not None and not evaluation.failed for evaluation in evaluations)
 
 
 class DatasetFactory:

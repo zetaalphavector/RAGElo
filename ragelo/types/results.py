@@ -122,7 +122,7 @@ class RetrievalEvaluatorResult(EvaluatorResult):
     def strigify_answer(self) -> str:
         if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
             return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return "No answer available"
+        return self.exception or "No answer available"
 
 
 class AnswerEvaluatorResult(EvaluatorResult):
@@ -147,7 +147,7 @@ class AnswerEvaluatorResult(EvaluatorResult):
     def strigify_answer(self) -> str:
         if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
             return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return "No answer available"
+        return self.exception or "No answer available"
 
 
 class PairwiseGameEvaluatorResult(EvaluatorResult):
@@ -203,7 +203,7 @@ Comparison Reasoning: {self.answer.comparison_reasoning}
 Winner: {self.winning_agent or "tie"}"""
         if isinstance(self.answer, RubricAnswerFormat):
             return f"Winner: {self.winning_agent or 'tie'}"
-        return "No answer available"
+        return self.exception or "No answer available"
 
     @computed_field
     @property

@@ -10,7 +10,7 @@ from pydantic import BaseModel, PrivateAttr, field_validator
 
 from ragelo.types.answer_formats import Criterion, GradedJudgment
 from ragelo.types.evaluables import AgentAnswer, Document, Evaluable, PairwiseGame
-from ragelo.types.results import EvaluatorResult, RetrievalEvaluatorResult
+from ragelo.types.results import EvaluatorResult
 
 logger = logging.getLogger(__name__)
 
@@ -199,7 +199,7 @@ class Query(BaseModel):
     ) -> bool:
         """Add an evaluation to the query.
 
-        A failed evaluation never replaces another one.
+        A failed evaluation only replaces another failed one.
         Args:
             evaluable Evaluable: The evaluable object to add the evaluation to.
             evaluation EvaluatorResult: The evaluation result to add to the query.
@@ -214,8 +214,8 @@ class Query(BaseModel):
 
         evaluator_name = evaluation.evaluator_name
         stored = evaluable.evaluations.get(evaluator_name)
-        is_repeated = stored and not stored.failed and stored.fingerprint == evaluation.fingerprint
-        if stored and (evaluation.failed or (is_repeated and not force)):
+        is_repeated = stored and stored.fingerprint == evaluation.fingerprint
+        if stored and not stored.failed and (evaluation.failed or (is_repeated and not force)):
             if not exist_ok:
                 evaluable_id = getattr(evaluable, "did", getattr(evaluable, "agent", type(evaluable).__name__))
                 logger.warning(
@@ -244,7 +244,7 @@ class Query(BaseModel):
         for did, document in self.retrieved_docs.items():
             if retrieval_evaluator_name is None:
                 for key, value in document.evaluations.items():
-                    if isinstance(value, RetrievalEvaluatorResult):
+                    if not value.failed:
                         retrieval_evaluator_name = key
                         break
                 if retrieval_evaluator_name is None:
@@ -252,13 +252,14 @@ class Query(BaseModel):
                     docs_without_relevance += 1
                     continue
                 logger.info(f"No retrieval evaluator name provided. Using {retrieval_evaluator_name}.")
-            if retrieval_evaluator_name not in document.evaluations:
+            evaluation = document.evaluations.get(retrieval_evaluator_name)
+            if evaluation is None or evaluation.failed:
                 logger.warning(
                     f"Document {did} in query {self.qid} does not have an evaluation from {retrieval_evaluator_name}."
                 )
                 docs_without_relevance += 1
                 continue
-            answer = getattr(document.evaluations[retrieval_evaluator_name], "answer", None)
+            answer = evaluation.answer
             if not isinstance(answer, GradedJudgment) or not callable(answer.relevance):
                 logger.warning(f"Evaluation {answer} does not contribute a relevance label.")
                 docs_without_relevance += 1

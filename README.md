@@ -346,7 +346,7 @@ elo_ranker.run(experiment)
 
 The experiment is saved as a JSON in `ragelo_cache/experiment_name.json`. 
 
-If an LLM call fails, the other evaluations continue. `evaluate_experiment` shows a warning and returns the failed results. Run the evaluator again to retry only those:
+If an LLM call fails, the other evaluations continue. `evaluate_experiment` shows a warning and returns the failed results. They are also in the table of `get_results()`, with the error in the `exception` column. Run the evaluator again to retry only those:
 
 ```python
 failures = answer_evaluator.evaluate_experiment(experiment)

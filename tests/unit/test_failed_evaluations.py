@@ -9,6 +9,7 @@ from ragelo.types.answer_formats import (
     RetrievalEvaluationAnswer,
 )
 from ragelo.types.formats import LLMResponseType
+from ragelo.types.results import RetrievalEvaluatorResult
 
 VERDICTS = {
     "reasoner": RetrievalEvaluationAnswer(reasoning="Good.", score=1),
@@ -51,12 +52,45 @@ def test_failures_are_returned_and_only_they_are_evaluated_again(experiment, nam
     assert caught[0].filename == __file__
     assert failures and {failure.qid for failure in failures} == {broken.qid}
     items = broken.retrieved_docs if name == "reasoner" else broken.pairwise_games
-    assert not any(item.evaluations for item in items.values())
+    assert [item.evaluations[name] for item in items.values()] == failures
+    errors = {row["qid"]: row["exception"] for row in experiment.get_results()}
+    assert ("401 invalid key" if error else "ValidationError") in errors.pop("0")
+    assert set(errors.values()) == {None}
 
     calls_for_each_item = 1 if name == "reasoner" else 2
     judge = Judge(VERDICTS[name])
     assert make_evaluator(name, judge).evaluate_experiment(experiment) == []
     assert judge.calls == len(failures) * calls_for_each_item
+    assert not any(row["exception"] for row in experiment.get_results())
+
+
+def test_a_failed_evaluation_only_replaces_another_failed_one(experiment):
+    [query, *_] = experiment
+    [document, *_] = query.retrieved_docs.values()
+    first, second, success, third = (
+        RetrievalEvaluatorResult(qid=query.qid, did=document.did, evaluator_name="reasoner", **fields)
+        for fields in (
+            {"exception": "first"},
+            {"exception": "second"},
+            {"answer": VERDICTS["reasoner"]},
+            {"exception": "third"},
+        )
+    )
+    stored = []
+    for evaluation in (first, second, success, third):
+        experiment.add_evaluation((query, document), evaluation, exist_ok=True)
+        stored.append(document.evaluations["reasoner"])
+    assert stored == [first, second, success, success]
+
+
+def test_qrels_ignore_failed_evaluations(experiment):
+    query = experiment["0"]
+    with pytest.warns(UserWarning, match="401 invalid key"):
+        make_evaluator("reasoner", Judge(None, "", RuntimeError("401 invalid key"))).evaluate_all_evaluables(query)
+    get_retrieval_evaluator("reasoner", Judge(VERDICTS["reasoner"]), name="second").evaluate_all_evaluables(query)
+
+    assert query.get_qrels() == dict.fromkeys(query.retrieved_docs, 1)
+    assert query.get_qrels(retrieval_evaluator_name="reasoner") == {}
 
 
 @pytest.mark.parametrize("name", VERDICTS)

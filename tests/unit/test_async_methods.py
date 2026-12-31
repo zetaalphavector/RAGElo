@@ -69,7 +69,7 @@ async def test_async_code_gets_the_failures_and_a_warning(experiment, scope):
     assert caught[0].filename == __file__
     assert len(failures) == len(query.retrieved_docs) and {failure.qid for failure in failures} == {"0"}
     assert judge.most_running == 2
-    evaluated = [document.qid for q in experiment for document in q.retrieved_docs.values() if document.evaluations]
+    evaluated = [document.qid for q in experiment for document in q.retrieved_docs.values() if document.evaluation]
     assert set(evaluated) == (set() if scope == "query" else {"1"})
 
 

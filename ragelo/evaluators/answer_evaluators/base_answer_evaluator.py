@@ -109,7 +109,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
 
         if retrieved_documents:
             documents = Document.assemble_documents(retrieved_documents, query.qid, document_metadata)
-            has_evaluations = any(document.evaluations for document in documents.values())
+            has_evaluations = any(document.evaluation for document in documents.values())
             if self.config.user_prompt is None and not self.config.include_raw_documents and not has_evaluations:
                 raise ValueError(
                     "`retrieved_documents` would be ignored. Create the evaluator with "
@@ -159,7 +159,7 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
         else:
             answer, usage = await self._call_judge(query, prompts[0])
             result = self._build_result(query, evaluable, answer=answer, usage=usage)
-        return result if result.failed else await self._augment_judgment(result, query, evaluable)
+        return await self._augment_judgment(result, query, evaluable)
 
     def _get_identifiers(self, evaluable: Evaluable) -> dict[str, str]:
         if isinstance(evaluable, PairwiseGame):
@@ -180,8 +180,6 @@ class BaseAnswerEvaluator(BaseEvaluator[T_AnswerConfig, T_Result]):
                 answer=answer,  # type: ignore[arg-type]
                 usage=usage,
             )
-            if order.failed:
-                raise ValueError("The judge returned no answer")
             orders.append(order)
         a_vs_b_result, b_vs_a_result = orders
 
