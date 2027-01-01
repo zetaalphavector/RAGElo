@@ -69,17 +69,6 @@ class TestEloRanker:
         assert new_a == elo_ranker.initial_score
         assert new_b == elo_ranker.initial_score
 
-    def test_pairwise_game_reversed_deprecation_compatibility(self):
-        answer_a = AgentAnswer(qid="0", agent="a_agent", text="A answer")
-        answer_b = AgentAnswer(qid="0", agent="z_agent", text="Z answer")
-
-        with pytest.warns(DeprecationWarning, match="PairwiseGame.reversed is deprecated"):
-            game = PairwiseGame(qid="0", agent_a_answer=answer_a, agent_b_answer=answer_b, reversed=True)
-
-        assert game.agent_a_answer.agent == "z_agent"
-        assert game.agent_b_answer.agent == "a_agent"
-        assert game.reversed is False
-
     @pytest.mark.parametrize("agents", [("z_agent", "a_agent"), ("a_agent", "z_agent")])
     def test_run_single_game(self, elo_ranker, experiment, agents):
         add_answers(experiment, *agents)

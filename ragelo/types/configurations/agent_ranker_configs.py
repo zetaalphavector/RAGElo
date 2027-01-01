@@ -10,7 +10,6 @@ class AgentRankerConfig(OutputConfig):
         description="The name of the pairwise evaluator whose games are ranked. Required if more than one evaluated "
         "the games.",
     )
-    verbose: bool = Field(default=False, description="Whether to print each game played")
 
 
 class EloAgentRankerConfig(AgentRankerConfig):

@@ -85,8 +85,6 @@ class EloRanker(AgentRanker[EloAgentRankerConfig]):
             generator.shuffle(games)
             self.agents_scores = {}
             for _, agent_a, agent_b, winner in games:
-                if self.config.verbose:
-                    logger.info(f"Game: {agent_a} vs {agent_b} -> {winner}")
                 self.update_rankings(agent_a, agent_b, self.score_map[winner])
             for agent, rating in self.agents_scores.items():
                 ratings[agent].append(rating)

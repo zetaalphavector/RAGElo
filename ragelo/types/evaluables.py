@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import logging
-import warnings
 from typing import Any, ClassVar, Generic, Self
 
 from pydantic import BaseModel, computed_field, field_validator, model_validator
@@ -123,19 +122,6 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
             document = document.model_copy(update={"metadata": dict(document.metadata or {})})
         document.add_metadata(metadata)
         return document
-
-    @classmethod
-    def assemble_document(
-        cls,
-        document: Self | str,
-        qid: str | None = None,
-        did: str | None = None,
-        retrieved_by: dict[str, float] | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> Self:
-        retrieved_by = retrieved_by or {}
-        warnings.warn("assemble_document() is deprecated, use build() instead", DeprecationWarning, stacklevel=2)
-        return cls.build(document, qid, did=did, retrieved_by=retrieved_by, metadata=metadata)
 
     @property
     def evaluation(self):
@@ -273,28 +259,18 @@ class PairwiseGame(Evaluable[PairwiseGameEvaluatorResult]):
     result_type: ClassVar[type[EvaluatorResult]] = PairwiseGameEvaluatorResult
     agent_a_answer: AgentAnswer
     agent_b_answer: AgentAnswer
-    reversed: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def ensure_agent_order(cls, values):
         agent_a_answer = values.get("agent_a_answer")
         agent_b_answer = values.get("agent_b_answer")
-        reversed_order = values.get("reversed", False)
-        if reversed_order:
-            warnings.warn(
-                "PairwiseGame.reversed is deprecated; use model_construct for internal swapped games",
-                DeprecationWarning,
-                stacklevel=2,
-            )
         agent_answers = sorted(
             [agent_a_answer, agent_b_answer],
-            reverse=reversed_order,
             key=lambda answer: answer["agent"] if isinstance(answer, dict) else answer.agent,
         )
         values["agent_a_answer"] = agent_answers[0]
         values["agent_b_answer"] = agent_answers[1]
-        values["reversed"] = False
         return values
 
     @computed_field

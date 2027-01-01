@@ -321,7 +321,8 @@ class TestLLMProviderFactoryArguments:
             get_retrieval_evaluator("reasoner", llm_provider_mock, include_raw_documents=True)
         with pytest.raises(TypeError, match="ReasonerEvaluatorConfig .* n_processes\\. Valid"):
             ReasonerEvaluatorConfig(n_processes=20)
-        assert get_answer_evaluator("pairwise", llm_provider_mock, verbose=True).config.show_results
+        with pytest.raises(TypeError, match="PairwiseEvaluatorConfig .* verbose\\. Valid options: .*show_results"):
+            get_answer_evaluator("pairwise", llm_provider_mock, verbose=True)
 
     def test_evaluator_factory_routes_shared_arguments(self):
         from ragelo import get_retrieval_evaluator
@@ -450,7 +451,6 @@ class TestInstructorProvider:
     """Tests for InstructorProvider with instructor-patched clients.
 
     These tests cover:
-    - Both chat.completions.create (OpenAI/Mistral/Cohere) and messages.create (Anthropic) paths
     - Real answer schemas (RetrievalEvaluationAnswer, PairwiseEvaluationAnswer)
     - Different input formats (user message only, system + user, messages list)
     - Error handling

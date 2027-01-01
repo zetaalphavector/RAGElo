@@ -79,7 +79,7 @@ All evaluations are **async**: `evaluate()` makes one evaluation and raises a `V
 Supported backends and their call path:
 | `provider=` | SDK package | API path used |
 |---|---|---|
-| `"openai"` | `openai` | `chat.completions.create` |
+| `"openai"` | `openai` | `responses.create` |
 | `"anthropic"` | `anthropic` | `messages.create` |
 | `"mistral"` | `mistralai` | `chat.completions.create` |
 | `"cohere"` | `cohere` | `chat.completions.create` |

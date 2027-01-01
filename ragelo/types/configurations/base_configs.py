@@ -1,7 +1,7 @@
 from typing import Any, Self
 
 from jinja2 import Template
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ragelo.types.results import EvaluationAnswer
 from ragelo.types.types import AnswerEvaluatorTypes
@@ -14,14 +14,10 @@ class Configuration(BaseModel):
     def reject_unknown_options(cls, options: Any) -> Any:
         if not isinstance(options, dict):
             return options
-        known = set(cls.model_fields)
-        for field in cls.model_fields.values():
-            if isinstance(field.validation_alias, AliasChoices):
-                known.update(str(alias) for alias in field.validation_alias.choices)
-        if unknown := sorted(options.keys() - known):
+        if unknown := sorted(options.keys() - cls.model_fields.keys()):
             raise TypeError(
                 f"{cls.__name__} does not have these options: {', '.join(unknown)}. "
-                f"Valid options: {', '.join(sorted(known))}"
+                f"Valid options: {', '.join(sorted(cls.model_fields))}"
             )
         return options
 
@@ -43,14 +39,8 @@ class Configuration(BaseModel):
 
 
 class OutputConfig(Configuration):
-    model_config = ConfigDict(populate_by_name=True)
-
     rich_print: bool = Field(default=False, description="Whether to print with colors.")
-    show_results: bool = Field(
-        default=False,
-        description="Whether to print the results.",
-        validation_alias=AliasChoices("show_results", "verbose"),
-    )
+    show_results: bool = Field(default=False, description="Whether to print the results.")
 
 
 class BaseConfig(OutputConfig):

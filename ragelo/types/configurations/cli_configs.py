@@ -3,7 +3,7 @@ from typing import Annotated
 
 import typer
 from jinja2 import Template
-from pydantic import AliasChoices, Field
+from pydantic import Field
 
 from ragelo.types.configurations.answer_evaluator_configs import (
     PairwiseDomainExpertEvaluatorConfig,
@@ -37,7 +37,6 @@ class BaseCLIConfig(BaseConfig):
     show_results: bool = Field(
         default=True,
         description="Whether to print the results.",
-        validation_alias=AliasChoices("show_results", "verbose"),
     )
     output_file: str | None = Field(
         default=None,
