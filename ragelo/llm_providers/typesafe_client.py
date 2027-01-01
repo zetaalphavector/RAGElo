@@ -18,11 +18,13 @@ try:
         Answer,
         AsyncTypeSafeClient,
         Choice,
+        ChoiceAnswer,
         Noul,
         NoulAnswer,
         Question,
         RetryPolicy,
         Score,
+        ScoreAnswer,
         TypeSafeError,
     )
 
@@ -41,19 +43,21 @@ class TypeSafeProvider(JevProvider):
     def __init__(self, config: TypeSafeConfiguration, client: AsyncTypeSafeClient | None = None) -> None:
         if not _TYPESAFE_AVAILABLE:
             raise ImportError("typesafe-sdk is not installed. Install it with: pip install 'ragelo[typesafe]'")
-        super().__init__(config)
-        self.__client = client or AsyncTypeSafeClient(
-            api_key=config.api_key.get_secret_value(),
-            model=config.model,
-            base_url=config.api_base,
-            timeout=config.timeout,
-            retry=RetryPolicy(max_retries=config.max_retries),
+        super().__init__(config, client)
+
+    def _create_client(self) -> AsyncTypeSafeClient:
+        return AsyncTypeSafeClient(
+            api_key=self.config.api_key.get_secret_value(),
+            model=self.config.model,
+            base_url=self.config.api_base,
+            timeout=self.config.timeout,
+            retry=RetryPolicy(max_retries=self.config.max_retries),
         )
 
     async def _request(self, state: JevState, questions: JevQuestions) -> LLMResponseType[JevResponse]:
         asked = {name: self.__question(question) for name, question in questions.items()}
         try:
-            response = await self.__client.system_one(state=state, questions=asked)
+            response = await self._get_client().system_one(state=state, questions=asked)
         except TypeSafeError as e:
             raise ValueError(f"TypeSafe request failed: {e}") from e
         parsed = JevResponse(answers={name: self.__jev_answer(answer) for name, answer in response.answers.items()})
@@ -78,6 +82,8 @@ class TypeSafeProvider(JevProvider):
         """TypeSafe calls a yes/no question a noul, and keys the probabilities of a score by integer level."""
         if isinstance(answer, NoulAnswer):
             return JevAnswer(type="boolean", probability=answer.noul)
+        if not isinstance(answer, (ChoiceAnswer, ScoreAnswer)):
+            raise TypeError(f"TypeSafe returned an answer of an unknown type: {answer.type}")
         return JevAnswer(
             type=answer.type,
             score=getattr(answer, "score", None),

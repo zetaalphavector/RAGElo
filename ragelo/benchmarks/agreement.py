@@ -1,6 +1,4 @@
-"""Label-level agreement between two sets of qrels over the pairs both of them judged."""
-
-from __future__ import annotations
+"""Label-level agreement between two sets of qrels over the pairs that are in both."""
 
 import math
 import random
@@ -29,7 +27,7 @@ class Agreement:
     spearman_raw: float
 
 
-def agreement(reference: Qrels, judged: Qrels, max_label: int = 2, relevant_from: int = 2) -> Agreement:
+def agreement(reference: Qrels, predictions: Qrels, max_label: int = 2, relevant_from: int = 2) -> Agreement:
     """Kappa and alpha need both sides on one scale, so labels above `max_label` are collapsed into it.
 
     That puts the 0-3 TREC labels and the 0-2 RAGElo labels on the same three grades. Spearman is
@@ -41,30 +39,30 @@ def agreement(reference: Qrels, judged: Qrels, max_label: int = 2, relevant_from
     """
     scores = [
         (int(reference[qid][did]), score)
-        for qid, labels in judged.items()
+        for qid, labels in predictions.items()
         for did, score in labels.items()
         if did in reference.get(qid, {})
     ]
     pairs = [(label, math.floor(score + 0.5)) for label, score in scores]
     raw_reference = [a for a, _ in pairs]
-    raw_judged = [b for _, b in pairs]
+    raw_predictions = [b for _, b in pairs]
     graded_reference = [min(a, max_label) for a in raw_reference]
-    graded_judged = [min(b, max_label) for b in raw_judged]
+    graded_predictions = [min(b, max_label) for b in raw_predictions]
     return Agreement(
         n_pairs=len(pairs),
         max_label=max_label,
         kappa_binary=cohen_kappa(
-            [int(a >= relevant_from) for a in raw_reference], [int(b >= relevant_from) for b in raw_judged]
+            [int(a >= relevant_from) for a in raw_reference], [int(b >= relevant_from) for b in raw_predictions]
         ),
-        kappa_graded=cohen_kappa(graded_reference, graded_judged),
-        alpha_ordinal=krippendorff_alpha_ordinal(graded_reference, graded_judged),
-        spearman=spearman(raw_reference, raw_judged),
+        kappa_graded=cohen_kappa(graded_reference, graded_predictions),
+        alpha_ordinal=krippendorff_alpha_ordinal(graded_reference, graded_predictions),
+        spearman=spearman(raw_reference, raw_predictions),
         spearman_raw=spearman(raw_reference, [score for _, score in scores]),
     )
 
 
 def spearman_interval(
-    reference: Qrels, judged: Qrels, n_resamples: int = 1000, seed: int = 0, level: float = 0.95
+    reference: Qrels, predictions: Qrels, n_resamples: int = 1000, seed: int = 0, level: float = 0.95
 ) -> tuple[float, float]:
     """Bootstrap interval of the label Spearman, resampling queries.
 
@@ -76,7 +74,7 @@ def spearman_interval(
             for did, score in scores.items()
             if did in reference[qid]
         ]
-        for qid, scores in judged.items()
+        for qid, scores in predictions.items()
         if qid in reference
     }
     qids = sorted(qid for qid, pairs in labels.items() if pairs)

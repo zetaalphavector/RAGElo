@@ -16,6 +16,7 @@ class TestParseMeasure:
             "AP(rel=2)@100",
             "alpha_nDCG@20",
             "StRecall@50",
+            "P(judged_only=True)@2",
         ],
     )
     def test_resolves_measure_strings_without_the_ast_based_parser(self, metric):
@@ -66,10 +67,11 @@ class TestQrelConstruction:
         assert make_qrel("q1", "d1", 1, subtopic="nugget_a").iteration == "nugget_a"
         assert make_qrel("q1", "d1", 1).query_id == "q1"
 
-    def test_make_run_flattens_the_nested_run_mapping(self):
-        run = make_run({"q1": {"d1": 2.0, "d2": 1.0}, "q2": {"d3": 3.0}})
-        assert {(d.query_id, d.doc_id, d.score) for d in run} == {
-            ("q1", "d1", 2.0),
-            ("q1", "d2", 1.0),
-            ("q2", "d3", 3.0),
-        }
+    def test_make_run_ranks_the_documents_of_each_query(self):
+        run = make_run({"q1": {"d1": 1.0, "d2": 2.0, "d4": 1.0}, "q2": {"d3": 3.0}})
+        assert [(d.query_id, d.doc_id, d.score) for d in run] == [
+            ("q1", "d2", 0),
+            ("q1", "d1", -1),
+            ("q1", "d4", -2),
+            ("q2", "d3", 0),
+        ]

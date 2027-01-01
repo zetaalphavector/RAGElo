@@ -1,23 +1,13 @@
-from __future__ import annotations
-
 from jinja2 import Template
 from pydantic import BaseModel, Field, field_validator
 
 from ragelo.types.configurations.base_configs import BaseConfig, BaseEvaluatorConfig
 from ragelo.types.configurations.generator_configs import RubricConfigMixin
 from ragelo.types.types import RetrievalEvaluatorTypes
-from ragelo.utils import get_placeholders_and_tags, string_to_template
+from ragelo.utils import get_placeholders, string_to_template
 
 
 class FewShotExample(BaseModel):
-    """A few-shot example used in the few-shot retrieval evaluator.
-    Args:
-        passage str: The passage of the example.
-        query str: The query of the example.
-        relevance int: The relevance of the example.
-        reasoning str: The reasoning behind the relevance
-    """
-
     passage: str
     query: str
     relevance: int
@@ -48,7 +38,7 @@ class BaseRetrievalEvaluatorConfig(BaseEvaluatorConfig):
             return prompt
         if isinstance(prompt, str):
             prompt = string_to_template(prompt)
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         if "query.query" not in placeholders:
             raise ValueError("The user prompt must contain a {{ query.query }} placeholder")
         if "document.text" not in placeholders:
@@ -73,25 +63,22 @@ class JevRetrievalEvaluatorConfig(JevDocumentConfigMixin, ReasonerEvaluatorConfi
     evaluator_name: str | RetrievalEvaluatorTypes = RetrievalEvaluatorTypes.JEV
     boolean_question: bool = Field(
         default=True,
-        description="Ask Jev one yes/no question, whether the document would be used in a report on the topic "
-        "of the user question, and scale the probability of a yes to the top grade. Set system_prompt to ask a "
-        "different yes/no question. When False, Jev scores the document over the relevance grades and the most "
-        "likely grade is kept.",
+        description="Ask Jev one yes/no question: would this document be used in a report on the topic of the "
+        "query? The score is the probability of a yes, scaled to the highest grade. To ask another "
+        "question, set system_prompt. If False, Jev picks one of the relevance grades.",
     )
 
 
 class DomainExpertEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     evaluator_name: str | RetrievalEvaluatorTypes = RetrievalEvaluatorTypes.DOMAIN_EXPERT
-    expert_in: str = Field(description="What the LLM should mimic being an expert in.")
+    expert_in: str = Field(description="The field in which the judge is an expert, such as Chemistry.")
     domain_short: str | None = Field(
         default=None,
-        description="A short or alternative name of the domain. (e.g., Chemistry, CS, etc.)",
+        description="People outside the company who also use the retrieval system, such as chemists.",
     )
     company: str | None = Field(
         default=None,
-        description="Name of the company or organization that the user that "
-        "submitted the query works for. that the domain belongs to. "
-        "(e.g.: ChemCorp, CS Inc.)",
+        description="The company that the judge works for, such as ChemCorp.",
     )
 
 
@@ -129,8 +116,8 @@ class FewShotEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     )
     few_shot_assistant_answer: Template | None = Field(
         default=None,
-        description="The expected answer format from the LLM for each evaluated document "
-        "It should contain at least a {{relevance}} placeholder, and, optionally, a {{reasoning}} placeholder",
+        description="How the answer of each example is written in the prompt. It should contain at least a "
+        "{{ relevance }} placeholder, and can contain a {{ reasoning }} placeholder.",
     )
 
     @field_validator("few_shot_assistant_answer", mode="before")
@@ -143,7 +130,7 @@ class FewShotEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     def validate_few_shot_assistant_answer(cls, prompt: Template | None) -> Template | None:
         if prompt is None:
             return prompt
-        placeholders = get_placeholders_and_tags(prompt)
+        placeholders = get_placeholders(prompt)
         if "relevance" not in placeholders:
             raise ValueError("The few_shot_assistant_answer must contain a {{ relevance }} placeholder")
         return prompt
@@ -153,19 +140,17 @@ class RDNAMEvaluatorConfig(BaseRetrievalEvaluatorConfig):
     evaluator_name: str | RetrievalEvaluatorTypes = RetrievalEvaluatorTypes.RDNAM
     annotator_role: str | None = Field(
         default=None,
-        description="A String defining the type of user the LLM should mimic. "
-        "(e.g.: 'You are a search quality rater evaluating the relevance "
-        "of web pages')",
+        description="A first sentence for the prompt that says who the judge is, such as 'You are a search "
+        "quality rater evaluating the relevance of web pages.'",
     )
     use_aspects: bool = Field(
         default=False,
-        description="Should the prompt include aspects to get to the final score? "
-        "If true, will prompt the LLM to compute scores for M (intent match) "
-        "and T (trustworthy) for the document before computing the final score.",
+        description="Ask the judge for two other scores before the final one: M (does the document match the "
+        "intent of the query?) and T (is it trustworthy?).",
     )
     use_multiple_annotators: bool = Field(
         default=False,
-        description="Judge every document five times, independently, and average the scores.",
+        description="Ask the judge for the opinions of five people in the same call, and average their scores.",
     )
 
 

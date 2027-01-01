@@ -13,12 +13,12 @@ from pydantic import Field, create_model
 from pydantic.json_schema import SkipJsonSchema
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider, get_llm_provider, split_llm_provider_kwargs
-from ragelo.types.answer_formats import Criterion, RubricSchema
+from ragelo.types.answer_formats import Criterion, RubricSchema, check_criterion_names
 from ragelo.types.configurations import RubricGeneratorConfig
 from ragelo.types.evaluables import ChatMessage
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.types.query import Query
-from ragelo.utils import call_async_fn, get_pbar, string_to_template, warn_ignored_arguments, with_guidelines
+from ragelo.utils import call_async_fn, get_pbar, string_to_template, with_guidelines
 
 if TYPE_CHECKING:
     from ragelo.types.experiment import Experiment
@@ -108,6 +108,9 @@ class RubricGenerator:
         rubric = llm_response.parsed_answer
         if not isinstance(rubric, RubricSchema):
             raise TypeError(f"Expected a RubricSchema for query {query.qid}, got {type(rubric)}")
+        if not rubric.criteria:
+            raise ValueError("The model returned a rubric without criteria.")
+        check_criterion_names(rubric.criteria)
         return [Criterion(**criterion.model_dump()) for criterion in rubric.criteria]
 
     def generate_experiment(
@@ -119,47 +122,41 @@ class RubricGenerator:
         conversation_contexts: dict[str, list[ChatMessage]] | None = None,
     ) -> None:
         """Writes `query.rubric` for every query in the experiment that does not have one."""
-        n_threads = n_threads or self.config.n_processes
-        failures: list[tuple[str, Exception]] = call_async_fn(
-            self._generate_experiment_async,
-            experiment,
-            n_threads,
-            force or self.config.force,
-            conversation_contexts or {},
-        )
-        if should_save:
-            experiment.save()
-        if failures:
-            qid, error = failures[0]
-            raise RuntimeError(
-                f"{len(failures)} queries have no rubric, first: {qid}: {error!r}. "
-                "Generated rubrics are saved, so re-running only retries these."
-            )
+        call_async_fn(self.generate_experiment_async, experiment, n_threads, force, should_save, conversation_contexts)
 
-    async def _generate_experiment_async(
+    async def generate_experiment_async(
         self,
         experiment: Experiment,
-        n_threads: int,
-        force: bool,
-        conversation_contexts: dict[str, list[ChatMessage]],
-    ) -> list[tuple[str, Exception]]:
+        n_threads: int | None = None,
+        force: bool = False,
+        should_save: bool = True,
+        conversation_contexts: dict[str, list[ChatMessage]] | None = None,
+    ) -> None:
+        """Writes a rubric for each query without one.
+
+        Raises:
+            RuntimeError: At the end, if some queries still have no rubric.
+        """
+        conversation_contexts = conversation_contexts or {}
+        force = force or self.config.force
         queries = [q for q in experiment if force or not q.rubric]
         if not queries:
             logger.info(f"All {len(list(experiment))} queries already have a rubric.")
-            return []
         pbar = get_pbar(
             len(queries),
             self.config.rich_print,
             desc="Generating rubrics",
-            disable=not self.config.use_progress_bar,
+            disable=not queries or not self.config.use_progress_bar,
         )
-        semaphore = asyncio.Semaphore(n_threads)
+        semaphore = asyncio.Semaphore(n_threads or self.config.n_threads)
         failures: list[tuple[str, Exception]] = []
 
         async def generate_one(query: Query) -> None:
             async with semaphore:
                 try:
-                    query.rubric = await self.generate_async(query, conversation_contexts.get(query.qid))
+                    if force or not query.rubric:
+                        rubric = await self.generate_async(query, conversation_contexts.get(query.qid))
+                        query.rubric = rubric if force else query.rubric or rubric
                 except Exception as e:  # noqa: BLE001 - collected and re-raised as one RuntimeError
                     logger.warning(f"Failed to generate a rubric for query {query.qid}: {e}")
                     failures.append((query.qid, e))
@@ -167,7 +164,16 @@ class RubricGenerator:
 
         await asyncio.gather(*(generate_one(q) for q in queries))
         pbar.close()
-        return failures
+        if should_save:
+            experiment.save()
+        if failures:
+            qid, error = failures[0]
+            hint = "Generated rubrics are saved, so re-running only retries these."
+            if force:
+                hint = f"These queries keep the rubric that they had: {', '.join(qid for qid, _ in failures)}."
+            raise RuntimeError(
+                f"{len(failures)} rubrics were not generated, first: {qid}: {error!r}. {hint}"
+            ) from error
 
     def _build_message(self, query: Query, conversation_context: list[ChatMessage] | None) -> LLMInputPrompt:
         context: dict[str, Any] = {
@@ -210,10 +216,15 @@ def get_rubric_generator(
     config: RubricGeneratorConfig | None = None,
     **kwargs,
 ) -> RubricGenerator:
+    """Creates a rubric generator.
+
+    Args:
+        llm_provider: The LLM provider, or its name.
+        config: The options of the generator as one object. Use this or `kwargs`.
+        **kwargs: The options of the generator, such as `n_criteria`. If `llm_provider` is a name, also the options of
+            the provider, such as `model`.
+    """
     if isinstance(llm_provider, str):
         provider_kwargs, kwargs = split_llm_provider_kwargs(llm_provider, kwargs)
         llm_provider = get_llm_provider(llm_provider, **provider_kwargs)
-    if config is None:
-        warn_ignored_arguments("The rubric generator", RubricGeneratorConfig, kwargs, stacklevel=3)
-        config = RubricGeneratorConfig(**kwargs)
-    return RubricGenerator(config, llm_provider)
+    return RubricGenerator(RubricGeneratorConfig.build(config, kwargs), llm_provider)

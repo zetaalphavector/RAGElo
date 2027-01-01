@@ -1,11 +1,8 @@
-from __future__ import annotations
-
 import re
-from typing import Literal, Protocol, runtime_checkable
+from typing import Literal, Self
 
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 from pydantic.json_schema import SkipJsonSchema
-from typing_extensions import Self
 
 PairwiseWinner = Literal["A", "B", "C"]
 PairwiseCriterionWinner = Literal["A", "B", "C", "D"]
@@ -57,43 +54,11 @@ def swap_pairwise_labels(text: str) -> str:
     return pattern.sub(lambda match: swaps[match.group(0)], text)
 
 
-@runtime_checkable
-class GradedJudgment(Protocol):
-    """A judgment that contributes a relevance label to qrels.
-
-    The metrics layer consumes this rather than reaching into a concrete answer format, so a judge
-    with a new payload needs no change there. `None` means the judgment carries no usable label and
-    the document is left unjudged.
-    """
-
-    def relevance(self) -> float | int | None: ...
-
-
-@runtime_checkable
-class RubricJudgment(Protocol):
-    """A judgment made against a query's rubric."""
-
-    rubric_fingerprint: str | None
-
-
-@runtime_checkable
-class SubtopicJudgment(Protocol):
-    """A judgment that contributes subtopic labels to diversity qrels.
-
-    A query's subtopics are the facets a complete answer must cover, so a document addressing only
-    some of them is partial coverage. Coverage measures need one qrel per addressed subtopic.
-    """
-
-    def subtopics(self) -> list[str]: ...
-
-
 class EvaluationAnswer(BaseModel):
-    """Base class for LLM-generated evaluation content (without metadata).
+    """Base class of the judge's answers.
 
-    `answer_format` tags the concrete format so that the unions on `EvaluatorResult` subclasses
-    can be discriminated instead of inferred from which fields happen to validate. It is hidden
-    from the JSON schema, so the LLM is never asked for it, and defaults to empty on formats
-    defined outside the library, which fall back to structural matching on load.
+    `EvaluatorResult` uses the format in `answer_format` to decide which class to load. `answer_format` may
+    be empty in a custom answer format that extends this class directly.
     """
 
     answer_format: SkipJsonSchema[str] = ""
@@ -191,12 +156,11 @@ class PairwiseEvaluationAnswer(EvaluationAnswer):
         winner = max(probabilities, key=lambda label: probabilities[label])
         if probabilities.get("A") == probabilities.get("B") == probabilities[winner]:
             winner = "C"
-        confidences = [c for c in (self.confidence, other.confidence) if c is not None]
         return self.model_copy(
             update={
                 "winner": winner,
                 "probabilities": probabilities,
-                "confidence": sum(confidences) / len(confidences) if confidences else None,
+                "confidence": _mean([self.confidence, other.confidence]),
             }
         )
 
@@ -219,10 +183,9 @@ class PairwiseEvaluationAnswer(EvaluationAnswer):
 
 
 class RDNAMEvaluationAnswer(RetrievalEvaluationAnswer):
-    """The stored RDNAM judgment: the mean over the annotators, with the aspects when they were asked for.
+    """The mean score of the annotators, and the aspects if they were requested.
 
-    The evaluator builds the schema the LLM answers from its config, so none of these fields are
-    LLM-facing.
+    The LLM does not see these fields.
     """
 
     # Narrowing the discriminator in a subclass is intended: an RDNAM payload must not
@@ -236,6 +199,8 @@ class RDNAMEvaluationAnswer(RetrievalEvaluationAnswer):
 
 
 class Criterion(BaseModel):
+    model_config = ConfigDict(validate_assignment=True)
+
     criterion_name: str = Field(
         description="The name of the criterion to be used to evaluate the quality of the responses. "
         "Normalized to a valid Python identifier, as it is used as a response-schema field name "
@@ -255,6 +220,13 @@ class Criterion(BaseModel):
         "Higher values give more weight in the final score. If not provided, all criteria are weighted equally.",
     )
 
+    @field_validator("weight")
+    @classmethod
+    def reject_negative_weight(cls, weight: float | None) -> float | None:
+        if weight is not None and weight < 0:
+            raise ValueError("The weight of a criterion cannot be negative")
+        return weight
+
     @property
     def effective_weight(self) -> float:
         return 1.0 if self.weight is None else self.weight
@@ -263,7 +235,7 @@ class Criterion(BaseModel):
     @classmethod
     def normalize_criterion_name(cls, name: str) -> str:
         normalized = re.sub(r"\W+", "_", name.strip()).strip("_")
-        if normalized and normalized[0].isdigit():
+        if normalized and (normalized[0].isdigit() or normalized == "reasoning" or hasattr(BaseModel, normalized)):
             normalized = f"c_{normalized}"
         if not normalized:
             raise ValueError(f"criterion_name {name!r} has no alphanumeric characters to build an identifier from")
@@ -297,7 +269,10 @@ class CriterionEvaluation(BaseModel):
         description="Tags describing the loser's weaknesses (e.g. missing_evidence, unsupported_claim, "
         "incomplete_coverage, poor_synthesis, citation_error, verbosity_without_content).",
     )
-    confidence: float = Field(default=1.0, description="Judge's confidence in this criterion's verdict (0.0 to 1.0).")
+    confidence: float | None = Field(
+        default=None,
+        description="Judge's confidence in this criterion's verdict (0.0 to 1.0). It is None if the judge did not say it.",
+    )
     missing_evidence_doc_ids: list[str] = Field(default_factory=list, description="Document IDs the loser omitted.")
     missing_evidence_snippets: list[str] = Field(
         default_factory=list, description="Evidence snippets the loser missed."
@@ -317,14 +292,10 @@ class CriterionEvaluation(BaseModel):
         )
 
     def merge_with_canonicalized(self, other: Self) -> Self:
-        """Merge this criterion evaluation with another in the same A-vs-B perspective.
+        """Combines the evaluations of both answer orders.
 
-        Used to reconcile bidirectional pairwise judgments after the reversed
-        evaluation has been canonicalized via :py:meth:`swap_perspective`. The
-        per-criterion winner agrees with both directions when they match; if
-        they disagree, the merged winner is ``C`` (tie). Numeric scores and
-        confidence are averaged; tag/evidence lists are unioned. Free-text
-        fields are kept from ``self`` (the forward direction).
+        Swap the reversed evaluation with `swap_perspective` first. If the two winners are different, the result is a tie
+        (`C`). Scores and confidence are averaged. Tags and evidence come from both. Free text comes from `self`.
         """
         if self.winner == other.winner:
             merged_winner: PairwiseCriterionWinner = self.winner
@@ -335,7 +306,7 @@ class CriterionEvaluation(BaseModel):
                 "winner": merged_winner,
                 "score_a": (self.score_a + other.score_a) / 2.0,
                 "score_b": (self.score_b + other.score_b) / 2.0,
-                "confidence": (self.confidence + other.confidence) / 2.0,
+                "confidence": _mean([self.confidence, other.confidence]),
                 "failure_tags": _union_preserving_order(self.failure_tags, other.failure_tags),
                 "missing_evidence_doc_ids": _union_preserving_order(
                     self.missing_evidence_doc_ids, other.missing_evidence_doc_ids
@@ -345,6 +316,11 @@ class CriterionEvaluation(BaseModel):
                 ),
             }
         )
+
+
+def _mean(values: list[float | None]) -> float | None:
+    known_values = [value for value in values if value is not None]
+    return sum(known_values) / len(known_values) if known_values else None
 
 
 def _union_preserving_order(a: list[str], b: list[str]) -> list[str]:
@@ -391,8 +367,14 @@ class CitationQualityResult(BaseModel):
     )
 
 
+class NumberedSnippetEvaluation(BaseModel):
+    number: int = Field(..., description="The number of the snippet in the list")
+    reasoning: str = Field(..., description="Brief explanation of the presence assessment")
+    present: bool = Field(..., description="Whether the snippet is present in the answer")
+
+
 class EvidenceRecallSchema(BaseModel):
-    evaluations: list[EvidenceSnippetEvaluation] = Field(..., description="Per-snippet presence evaluations")
+    evaluations: list[NumberedSnippetEvaluation] = Field(..., description="One evaluation for each snippet")
 
 
 class CitationQualitySchema(BaseModel):
@@ -402,9 +384,6 @@ class CitationQualitySchema(BaseModel):
 
 class RubricAnswerFormat(EvaluationAnswer):
     answer_format: SkipJsonSchema[Literal["rubric_pairwise"]] = "rubric_pairwise"
-    rubric_fingerprint: SkipJsonSchema[str | None] = Field(
-        default=None, description="Fingerprint of the rubric this judgment was made against."
-    )
     criteria: list[CriterionEvaluation] = Field(..., description="The criteria used for evaluating the answer quality")
     evidence_recall_a: EvidenceRecallResult | None = Field(
         default=None, description="Evidence recall result for agent A"
@@ -453,10 +432,8 @@ class RubricAnswerFormat(EvaluationAnswer):
 
     @computed_field  # type: ignore[prop-decorator]
     @property
-    def mean_confidence(self) -> float:
-        if not self.criteria:
-            return 1.0
-        return sum(c.confidence for c in self.criteria) / len(self.criteria)
+    def mean_confidence(self) -> float | None:
+        return _mean([criterion.confidence for criterion in self.criteria])
 
     def __weight_of(self, winner: PairwiseCriterionWinner) -> float:
         return sum(c.criterion.effective_weight for c in self.criteria if c.winner == winner)
@@ -473,13 +450,10 @@ class RubricAnswerFormat(EvaluationAnswer):
         )
 
     def merge_with_canonicalized(self, other: Self) -> Self:
-        """Merge this rubric answer with another in the same A-vs-B perspective.
+        """Combines the evaluations of both answer orders.
 
-        Used to reconcile bidirectional pairwise judgments after the reversed evaluation has been
-        canonicalized via :py:meth:`swap_perspective`. Per-criterion records are merged by
-        ``criterion_name`` via :py:meth:`CriterionEvaluation.merge_with_canonicalized`; criteria
-        that appear in only one direction are kept as-is. Free-text fields are kept from ``self``
-        (the forward direction). The aggregates follow from the merged criteria.
+        Swap the reversed evaluation with `swap_perspective` first. The criteria are combined by name. A criterion that is only
+        in one of the two is kept as it is. Free text comes from `self`.
         """
         other_by_name = {c.criterion.criterion_name: c for c in other.criteria}
         merged_criteria: list[CriterionEvaluation] = []
@@ -504,9 +478,6 @@ class CriterionEvaluationPointwise(BaseModel):
 
 class RubricPointwiseAnswerFormat(EvaluationAnswer):
     answer_format: SkipJsonSchema[Literal["rubric_pointwise"]] = "rubric_pointwise"
-    rubric_fingerprint: SkipJsonSchema[str | None] = Field(
-        default=None, description="Fingerprint of the rubric this judgment was made against."
-    )
     criteria: list[CriterionEvaluationPointwise] = Field(
         ..., description="The criteria used for evaluating the answer quality"
     )
@@ -524,24 +495,40 @@ class RubricPointwiseAnswerFormat(EvaluationAnswer):
         weighted = sum(float(c.fulfillment) * c.criterion.effective_weight for c in self.criteria)
         return weighted / total_weight
 
+    @property
+    def score(self) -> float:
+        """The weighted average of the criteria."""
+        return self.average_score
+
+    @property
+    def reasoning(self) -> str:
+        """The score and the reasoning of each criterion, one per line."""
+        return "\n".join(
+            f"{c.criterion.criterion_name} ({float(c.fulfillment):g}): {c.reasoning}" for c in self.criteria
+        )
+
+
+def check_criterion_names(criteria: list[Criterion]) -> None:
+    """Raises a ValueError if two criteria have the same name."""
+    names = [criterion.criterion_name for criterion in criteria]
+    if repeated := {name for name in names if names.count(name) > 1}:
+        raise ValueError(
+            f"Several criteria of the rubric are named {', '.join(sorted(repeated))}. Use different names."
+        )
+
 
 class RubricSchema(BaseModel):
     criteria: list[Criterion] = Field(description="The criteria to be used to evaluate the quality of the responses.")
 
 
 class RubricCoverageAnswerFormat(EvaluationAnswer):
-    """Output format for judging which of a query's rubric criteria a retrieved document addresses.
+    """The criteria covered by a document.
 
-    The LLM answers one criterion at a time through a per-query response schema, so
-    `criteria_addressed` is assembled by the evaluator rather than free-listed by the LLM.
-    `score` is the number of criteria addressed, which makes the flat qrels read as a graded
-    relevance label while `criteria_addressed` feeds subtopic qrels for coverage measures.
+    `score` is the number of covered criteria. The evaluator fills in `criteria_addressed` from the answers of the LLM,
+    and the coverage metrics use it.
     """
 
     answer_format: SkipJsonSchema[Literal["rubric_coverage"]] = "rubric_coverage"
-    rubric_fingerprint: SkipJsonSchema[str | None] = Field(
-        default=None, description="Fingerprint of the rubric this judgment was made against."
-    )
 
     reasoning: str = Field(description="A concise explanation of which criteria the document addresses.")
     criteria_addressed: list[str] = Field(

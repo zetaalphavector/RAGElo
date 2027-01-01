@@ -1,6 +1,6 @@
 # Benchmarks
 
-`ragelo benchmark` judges a public dataset with RAGElo's evaluators and reports how the judgments agree with
+`ragelo benchmark` evaluates a public dataset with RAGElo's evaluators and reports how the judgments agree with
 the human assessors, with tokens, cost and throughput per evaluator and model.
 
 ## Usage
@@ -25,22 +25,22 @@ ragelo benchmark trec-rag24-answers --llm-provider-name vercel-jev \
 
 | Option | Meaning |
 |---|---|
-| `--models` | The models to judge with. Repeat for several. |
-| `--evaluators` | The evaluators to judge with. Repeat for several. Every model and evaluator pair is one row of the report. |
+| `--models` | The models to use. Repeat for several. |
+| `--evaluators` | The evaluators to use. Repeat for several. Every model and evaluator pair is one row of the report. |
 | `--llm-provider-name` | `openai` by default. |
 | `--split` | `dev` (default) or `test`, on the LLMJudge datasets. |
-| `--n-samples` | Judge a sample instead of everything. The unit is in the datasets table. |
+| `--n-samples` | Evaluate a sample instead of everything. The unit is in the datasets table. |
 | `--seed` | Seed of the sample and of the Elo tournaments, 42 by default. |
 | `--n-systems` | `trec-rag24-answers` only, 10 by default. |
 | `--prices` | `MODEL=INPUT,OUTPUT,CACHED` in USD per million tokens. Without it the report has tokens only. |
-| `--n-processes` | Parallel evaluations, 16 by default. |
-| `--force` | Judge again over the cache. |
-| `--tag` | Suffix of the experiment names, to judge again beside an old cache. |
+| `--n-threads` | Parallel evaluations, 16 by default. |
+| `--force` | Evaluate again over the cache. |
+| `--tag` | Suffix of the experiment names, to evaluate again beside an old cache. |
 | `--data-dir` | `benchmarks/data/<dataset>` by default. |
 | `--output-dir` | Where the judgments are cached, `benchmarks/results/<dataset>` by default. |
 
-Judgments are cached in one experiment per sample, evaluator, model and tag. A re-run judges only what is
-missing or failed, and reports the throughput of the runs that judged at least 100 items.
+Judgments are cached in one experiment per sample, evaluator, model and tag. A re-run evaluates only what is
+missing or failed, and reports the throughput of the runs that evaluated at least 100 items.
 
 ## Datasets
 
@@ -57,7 +57,7 @@ queries. A pairwise dataset takes the name of any pairwise answer evaluator. On 
 evaluators with "rubric" in their name get each topic's nuggets as its rubric, weighted 1 for vital and 0.5
 for okay.
 
-The first `trec-rag24` run streams the 27 GB MS MARCO v2.1 segment corpus and stores the judged segments,
+The first `trec-rag24` run streams the 27 GB MS MARCO v2.1 segment corpus and stores the labelled segments,
 28 MB. It resumes per corpus file.
 
 ## Adding to the suite
@@ -69,7 +69,7 @@ command in `ragelo/cli/benchmark_cli.py`.
 
 ## Results
 
-Judged on 2026-09-20 at 16 parallel evaluations: `gpt-5.6-luna` through `openai`, Jev through `vercel-jev`
+Evaluated on 2026-09-20 at 16 parallel evaluations: `gpt-5.6-luna` through `openai`, Jev through `vercel-jev`
 with its default batching. Prices are the Vercel AI Gateway's on that day, in USD per million input, output
 and cached tokens: 0.20, 1.20 and 0.02 for `gpt-5.6-luna`, 0.042, 0 and 0.042 for Jev.
 

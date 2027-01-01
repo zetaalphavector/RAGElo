@@ -1,14 +1,7 @@
-from __future__ import annotations
-
-from typing import cast
-
 from pydantic import BaseModel, Field, create_model
 
-from ragelo.evaluators.answer_evaluators.base_answer_evaluator import (
-    AnswerEvaluatorFactory,
-    BaseAnswerEvaluator,
-    T_AnswerResult,
-)
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
+from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, BaseAnswerEvaluator
 from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     citation_quality_criterion,
     citation_quality_score,
@@ -16,6 +9,7 @@ from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     evaluate_evidence_recall,
     evidence_recall_criterion,
     get_evidence_snippets,
+    sort_documents,
 )
 from ragelo.evaluators.rubric_evaluator_mixin import RubricEvaluatorMixin
 from ragelo.types.answer_formats import Criterion, CriterionEvaluationPointwise, RubricPointwiseAnswerFormat
@@ -32,6 +26,10 @@ from ragelo.utils import string_to_template
 class RubricPointwiseEvaluator(
     RubricEvaluatorMixin, BaseAnswerEvaluator[RubricPointwiseEvaluatorConfig, AnswerEvaluatorResult]
 ):
+    """Checks which criteria of a rubric are met by one answer, and calculates the average score. If the query has no
+    rubric, RAGElo generates one.
+    """
+
     config: RubricPointwiseEvaluatorConfig
     result_type = AnswerEvaluatorResult
 
@@ -64,7 +62,7 @@ class RubricPointwiseEvaluator(
             {{query.query}}
 
         [Agent's Report]
-            {{ answer.text }}
+            {{ answer.rendered_text }}
         """)
 
     def _build_evaluation_schema(self, rubric: list[Criterion]) -> type[BaseModel]:
@@ -116,11 +114,13 @@ class RubricPointwiseEvaluator(
             max_score=self.config.max_score,
         )
         user_prompt = self.user_prompt.render(query=query, answer=answer)
-        return LLMInputPrompt(
+        prompt = LLMInputPrompt(
             system_prompt=system_prompt,
             user_message=user_prompt,
             llm_response_schema=self._rubric_schema(query),
         )
+        documents = self._select_documents(query) if self.config.include_raw_documents else []
+        return add_context(prompt, documents, {"Agent": answer}, self.config.max_context_chars)
 
     def _process_answer(self, llm_response: LLMResponseType, query: Query) -> LLMResponseType:
         response_dict = llm_response.parsed_answer.model_dump()
@@ -133,7 +133,7 @@ class RubricPointwiseEvaluator(
                 fulfillment = response["fulfillment"]
             criteria.append(
                 CriterionEvaluationPointwise(
-                    criterion=crit_obj,
+                    criterion=crit_obj.model_copy(deep=True),
                     reasoning=response["reasoning"],
                     fulfillment=fulfillment,
                 )
@@ -142,26 +142,29 @@ class RubricPointwiseEvaluator(
             raw_answer=llm_response.raw_answer,
             parsed_answer=RubricPointwiseAnswerFormat(
                 criteria=criteria,
-                rubric_fingerprint=query.rubric_fingerprint,
             ),
         )
 
-    async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def _augment_judgment(
+        self, result: AnswerEvaluatorResult, query: Query, evaluable: Evaluable
+    ) -> AnswerEvaluatorResult:
         if not self.config.evidence_recall and not self.config.citation_quality:
             return result
         answer_format = result.answer
         if not isinstance(answer_format, RubricPointwiseAnswerFormat):
             return result
-        if not isinstance(evaluable, AgentAnswer) or not evaluable.text:
+        if not isinstance(evaluable, AgentAnswer):
             return result
 
         criteria = list(answer_format.criteria)
         evidence_recall_result = None
         citation_quality_result = None
 
-        if self.config.evidence_recall:
-            snippets = get_evidence_snippets(query, self.config.evidence_snippets)
-            evidence_recall_result = await evaluate_evidence_recall(self.llm_provider, evaluable.text, snippets)
+        snippets = get_evidence_snippets(query, self.config.evidence_snippets) if self.config.evidence_recall else []
+        if snippets:
+            evidence_recall_result = await evaluate_evidence_recall(
+                self.llm_provider, evaluable.final_response, snippets
+            )
             criteria.append(
                 CriterionEvaluationPointwise(
                     criterion=evidence_recall_criterion(self.config.evidence_recall_weight),
@@ -173,7 +176,10 @@ class RubricPointwiseEvaluator(
 
         if self.config.citation_quality:
             citation_quality_result = await evaluate_citation_quality(
-                self.llm_provider, evaluable.text, list(query.retrieved_docs.keys())
+                self.llm_provider,
+                evaluable.final_response,
+                sort_documents(query, evaluable.agent),
+                self.config.max_context_chars,
             )
             criteria.append(
                 CriterionEvaluationPointwise(
@@ -192,4 +198,4 @@ class RubricPointwiseEvaluator(
                 "citation_quality": citation_quality_result,
             }
         )
-        return cast(T_AnswerResult, result.model_copy(update={"answer": updated_answer}))
+        return result.model_copy(update={"answer": updated_answer})

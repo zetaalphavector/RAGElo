@@ -1,16 +1,54 @@
+import asyncio
 import json
 import os
-import warnings
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+from openai import AsyncOpenAI
 from pydantic import SecretStr
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
 from ragelo.llm_providers.openai_client import OpenAIProvider
-from ragelo.types.configurations import LLMProviderConfig, OpenAIConfiguration
+from ragelo.types.configurations import LLMProviderConfig, OpenAIConfiguration, ReasonerEvaluatorConfig
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType, LLMUsage
 from ragelo.types.results import RetrievalEvaluationAnswer
+
+
+@pytest.mark.parametrize("text", ["", '{"reasoning": "a long tex'])
+@pytest.mark.parametrize("provider_fixture", ["openai_provider_structured", "openai_provider_json_mode"])
+def test_the_error_of_a_cut_answer_names_the_limit(provider_fixture, request, flexible_openai_client_mock, text):
+    async def cut(**kwargs):
+        if "text_format" in kwargs and text:
+            kwargs["text_format"].model_validate_json(text)
+        return MagicMock(output_text=text, output_parsed=None)
+
+    responses = flexible_openai_client_mock.responses
+    responses.parse.side_effect = responses.create.side_effect = cut
+    provider = request.getfixturevalue(provider_fixture)
+
+    with pytest.raises(ValueError, match="higher max_tokens") as error:
+        provider(LLMInputPrompt(user_message="Evaluate."), response_schema=RetrievalEvaluationAnswer)
+    assert str(error.value).endswith(f"The answer was: {text}")
+
+
+@pytest.mark.parametrize("provider_fixture", ["openai_provider_structured", "openai_provider_json_mode"])
+def test_the_error_of_a_wrong_answer_names_the_field(provider_fixture, request, flexible_openai_client_mock):
+    text = '{"reasoning": "r", "score": "high"}'
+
+    async def answer(**kwargs):
+        if "text_format" in kwargs:
+            kwargs["text_format"].model_validate_json(text)
+        return MagicMock(output_text=text)
+
+    responses = flexible_openai_client_mock.responses
+    responses.parse.side_effect = responses.create.side_effect = answer
+    provider = request.getfixturevalue(provider_fixture)
+
+    with pytest.raises(ValueError, match="The problem is in score") as error:
+        provider(LLMInputPrompt(user_message="Evaluate."), response_schema=RetrievalEvaluationAnswer)
+    assert "max_tokens" not in str(error.value)
 
 
 class TestOpenAIProvider:
@@ -174,7 +212,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "Failed to parse raw JSON answer" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_missing_required_field_in_json_mode_raises_error(
         self, openai_provider_json_mode, flexible_openai_client_mock
@@ -196,7 +234,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "Failed to parse raw JSON answer" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_wrong_type_from_structured_mode_raises_error(
         self, openai_provider_structured, flexible_openai_client_mock
@@ -219,7 +257,7 @@ class TestOpenAIProvider:
                 response_schema=RetrievalEvaluationAnswer,
             )
 
-        assert "OpenAI failed to parse response" in str(exc_info.value)
+        assert "does not have the format RetrievalEvaluationAnswer" in str(exc_info.value)
 
     def test_json_mode_leaves_the_prompt_messages_untouched(self, openai_provider_json_mode):
         prompt = LLMInputPrompt(messages=[{"role": "user", "content": "Evaluate this document."}])
@@ -271,34 +309,29 @@ class TestExternalAdapterProvider:
 
 
 class TestLLMProviderFactoryArguments:
-    def test_an_unknown_argument_is_ignored_with_a_warning_that_names_it(self):
-        from ragelo.llm_providers import get_llm_provider
+    def test_an_unknown_option_is_an_error_that_lists_the_valid_ones(self, llm_provider_mock):
+        from ragelo import get_agent_ranker, get_answer_evaluator, get_llm_provider, get_retrieval_evaluator
 
-        with pytest.warns(UserWarning, match="openai LLM provider ignores .* model_name, temprature"):
-            provider = get_llm_provider("openai", api_key="fake_key", model_name="gpt-4o", temprature=0)
-        assert provider.config.temperature is None
-
-    def test_components_sharing_one_set_of_arguments_are_told_what_each_ignores(self, llm_provider_mock):
-        from ragelo import get_agent_ranker, get_answer_evaluator, get_retrieval_evaluator
-
-        shared = {"llm_provider": llm_provider_mock, "rich_print": True, "include_raw_documents": True}
-        with pytest.warns(UserWarning, match="reasoner retrieval evaluator ignores .* include_raw_documents"):
-            get_retrieval_evaluator("reasoner", **shared)
-        with warnings.catch_warnings():
-            warnings.simplefilter("error")
-            evaluator = get_answer_evaluator("pairwise", verbose=True, **shared)
-        assert evaluator.config.include_raw_documents and evaluator.config.show_results
-        with pytest.warns(UserWarning, match="elo agent ranker ignores .* k$"):
-            assert get_agent_ranker("elo", k=64).config.elo_k == 32
+        with pytest.raises(TypeError, match="OpenAIConfiguration .* model_name, temprature\\. Valid") as error:
+            get_llm_provider("openai", api_key="fake_key", model_name="gpt-4o", temprature=0)
+        assert "fake_key" not in str(error.value)
+        with pytest.raises(TypeError, match="EloAgentRankerConfig .* k\\. Valid options: .*elo_k"):
+            get_agent_ranker("elo", k=64)
+        with pytest.raises(TypeError, match="ReasonerEvaluatorConfig .* include_raw_documents\\. Valid"):
+            get_retrieval_evaluator("reasoner", llm_provider_mock, include_raw_documents=True)
+        with pytest.raises(TypeError, match="ReasonerEvaluatorConfig .* n_processes\\. Valid"):
+            ReasonerEvaluatorConfig(n_processes=20)
+        with pytest.raises(TypeError, match="PairwiseEvaluatorConfig .* verbose\\. Valid options: .*show_results"):
+            get_answer_evaluator("pairwise", llm_provider_mock, verbose=True)
 
     def test_evaluator_factory_routes_shared_arguments(self):
         from ragelo import get_retrieval_evaluator
 
         evaluator = get_retrieval_evaluator(
-            "reasoner", llm_provider="openai", api_key="fake_key", model="fake-model", n_processes=3
+            "reasoner", llm_provider="openai", api_key="fake_key", model="fake-model", n_threads=3
         )
         assert evaluator.llm_provider.config.model == "fake-model"
-        assert evaluator.config.n_processes == 3
+        assert evaluator.config.n_threads == 3
 
 
 class TestOllamaProviderFactory:
@@ -418,7 +451,6 @@ class TestInstructorProvider:
     """Tests for InstructorProvider with instructor-patched clients.
 
     These tests cover:
-    - Both chat.completions.create (OpenAI/Mistral/Cohere) and messages.create (Anthropic) paths
     - Real answer schemas (RetrievalEvaluationAnswer, PairwiseEvaluationAnswer)
     - Different input formats (user message only, system + user, messages list)
     - Error handling
@@ -531,6 +563,25 @@ class TestInstructorProvider:
         get_llm_provider("instructor", model="anthropic/fake-model", api_key="test-secret-key")
         assert captured_kwargs.get("api_key") == "test-secret-key"
 
+    def test_the_token_limit_has_the_name_accepted_by_new_openai_models(self, monkeypatch):
+        pytest.importorskip("instructor")
+        from ragelo.llm_providers import get_llm_provider
+
+        bodies = []
+
+        async def record(client, path, *, body, **kwargs):
+            bodies.append(body)
+            raise RuntimeError("Stop here")
+
+        monkeypatch.setattr(AsyncOpenAI, "post", record)
+        provider = get_llm_provider("instructor", model="openai/fake-model", api_key="fake-key", max_tokens=123)
+
+        with pytest.raises(ValueError, match="Stop here"):
+            provider(LLMInputPrompt(user_message="Test"), response_schema=RetrievalEvaluationAnswer)
+
+        assert bodies[0]["max_output_tokens"] == 123
+        assert "max_tokens" not in bodies[0]
+
     @pytest.mark.requires_anthropic
     def test_anthropic_integration(self):
         """Integration test: real Anthropic call via InstructorProvider.
@@ -553,3 +604,50 @@ class TestInstructorProvider:
         assert isinstance(result, LLMResponseType)
         assert isinstance(result.parsed_answer, RetrievalEvaluationAnswer)
         assert result.parsed_answer.score == 2
+
+
+class TestEventLoops:
+    @pytest.fixture
+    def api_base(self):
+        """Starts a local server with the API of OpenAI."""
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["content-length"]))
+                content = {"type": "output_text", "text": '{"reasoning": "ok", "score": 1}', "annotations": []}
+                message = {"id": "m", "type": "message", "role": "assistant", "status": "completed"}
+                response = {"id": "r", "object": "response", "created_at": 1, "model": "m", "status": "completed"}
+                tools = {"parallel_tool_calls": False, "tool_choice": "auto", "tools": []}
+                body = json.dumps({**response, **tools, "output": [{**message, "content": [content]}]}).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/v1"
+        server.shutdown()
+        server.server_close()
+
+    def test_sync_and_async_calls_can_be_mixed(self, api_base):
+        provider = OpenAIProvider(OpenAIConfiguration(api_key=SecretStr("fake-key"), api_base=api_base))
+        prompt = LLMInputPrompt(user_message="Test")
+
+        async def call_twice():
+            return [await provider.call_async(prompt, RetrievalEvaluationAnswer) for _ in range(2)]
+
+        responses = [
+            provider(prompt, RetrievalEvaluationAnswer),
+            *asyncio.run(call_twice()),
+            *asyncio.run(call_twice()),
+            provider(prompt, RetrievalEvaluationAnswer),
+        ]
+
+        assert [response.parsed_answer.score for response in responses] == [1] * 6

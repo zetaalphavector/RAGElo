@@ -28,10 +28,10 @@ class Price:
         ) / 1_000_000
 
 
-def usage_cells(usages: list[LLMUsage], n_judged: int, price: Price | None) -> list[str]:
-    """Mean input, cached and output tokens, and USD per 1,000 judged. Blank unless every judged item has
+def usage_cells(usages: list[LLMUsage], n_evaluated: int, price: Price | None) -> list[str]:
+    """Mean input, cached and output tokens, and USD per 1,000 evaluated. Blank unless every evaluated item has
     its usage: a mean over the few that do says nothing about the rest."""
-    if len(usages) < n_judged or not usages:
+    if len(usages) < n_evaluated or not usages:
         return ["-", "-", "-", "-"]
     n = len(usages)
     cells = [

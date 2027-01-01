@@ -1,10 +1,8 @@
 """TREC 2024 RAG, retrieval task: MS MARCO v2.1 segments with NIST relevance labels on a 0-3 scale.
 
 The qrels and topics are public. The segments live in a 27 GB tar of gzipped JSON lines, which is streamed
-and never stored: only the judged segments are kept.
+and never stored: only the labelled segments are kept.
 """
-
-from __future__ import annotations
 
 import json
 import logging
@@ -102,7 +100,7 @@ def extract_member(open_range: OpenRange, data_offset: int, size: int, segments:
 
 
 def download(data_dir: Path, open_range: OpenRange = open_corpus_range, n_threads: int = 8) -> None:
-    """Resumable: every corpus file writes its judged segments once it is done, and is skipped from then on."""
+    """Resumable: every corpus file writes its labelled segments once it is done, and is skipped from then on."""
     data_dir.mkdir(parents=True, exist_ok=True)
     for file_name in (TOPICS_FILE, QRELS_FILE):
         if not (data_dir / file_name).is_file():
@@ -122,7 +120,7 @@ def download(data_dir: Path, open_range: OpenRange = open_corpus_range, n_thread
     pending = {number for number in by_file if not (segments_dir / f"{number}.json").is_file()}
     if not pending:
         return
-    logger.warning(f"Streaming {len(pending)} of the corpus files for their judged segments. This is a 27 GB tar.")
+    logger.warning(f"Streaming {len(pending)} of the corpus files for their labelled segments. This is a 27 GB tar.")
     with ThreadPoolExecutor(n_threads) as pool:
         jobs = []
         for name, data_offset, size in tar_members(open_range):

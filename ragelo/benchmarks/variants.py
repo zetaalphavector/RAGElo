@@ -1,6 +1,4 @@
-"""The retrieval evaluator configurations the retrieval datasets can be judged with, by `--evaluator` name."""
-
-from __future__ import annotations
+"""The retrieval evaluator configurations the retrieval datasets can be evaluated with, by `--evaluator` name."""
 
 from typing import Any
 

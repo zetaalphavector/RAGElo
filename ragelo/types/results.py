@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, TypeVar
+from contextlib import suppress
+from functools import lru_cache
+from typing import Any, ClassVar, Literal, TypeVar
 
-from pydantic import BaseModel, Field, ValidationError, computed_field, field_serializer, model_validator
+from pydantic import BaseModel, Field, ValidationError, computed_field, create_model, field_serializer, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from ragelo.types.answer_formats import (
@@ -18,39 +20,24 @@ from ragelo.types.answer_formats import (
 from ragelo.types.formats import LLMUsage
 
 
-def _resolve_legacy_answer(data: Any, members: tuple[type[EvaluationAnswer], ...]) -> Any:
-    """Tag a serialized answer written before `answer_format` existed.
+def _load_as(answer_format: type[EvaluationAnswer], answer: dict[str, Any]) -> EvaluationAnswer:
+    """Builds an answer and keeps its extra fields.
 
-    Tagged payloads are handed to the discriminated union untouched. Untagged ones are matched
-    structurally against `members`, which must therefore be ordered most-constrained first: a
-    format that declares a superset of another's fields would otherwise validate as the looser one
-    and lose the surplus. Formats defined outside the library carry no tag and simply do not match,
-    leaving the payload for the field annotation to coerce.
+    Extra fields come from a custom format. The class of that format is not known when a file is loaded.
     """
-    if not isinstance(data, dict) or data.get("answer") is None:
-        return data
-    answer_data = data["answer"]
-    if not isinstance(answer_data, dict) or isinstance(answer_data, BaseModel):
-        return data
-    if answer_data.get("answer_format"):
-        return data
-    for member in members:
-        try:
-            data["answer"] = member.model_validate(answer_data)
-        except ValidationError:
-            continue
-        break
-    return data
+    fields = {name: value for name, value in answer.items() if name not in answer_format.model_computed_fields}
+    if fields.keys() <= answer_format.model_fields.keys():
+        return answer_format.model_validate(fields)
+    return _allow_extra_fields(answer_format).model_validate(fields)
+
+
+@lru_cache
+def _allow_extra_fields(answer_format: type[EvaluationAnswer]) -> type[EvaluationAnswer]:
+    return create_model(answer_format.__name__, __base__=answer_format, __cls_kwargs__={"extra": "allow"})
 
 
 class EvaluatorResult(BaseModel):
-    """Generic class with the results of an evaluator.
-    Args:
-        qid str: The query ID to which the result corresponds.
-        evaluator_name str: The name of the evaluator that produced this result.
-        exception Optional[str]: Any exception captured during evaluation.
-        answer: The LLM-generated evaluation content (without metadata).
-    """
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = ()
 
     qid: SkipJsonSchema[str] = Field(description="The query ID to which the result corresponds.")
     evaluator_name: SkipJsonSchema[str] = Field(description="The name of the evaluator that produced this result.")
@@ -58,11 +45,35 @@ class EvaluatorResult(BaseModel):
         default=None, description="Any exception captured during evaluation."
     )
     answer: EvaluationAnswer | None = Field(default=None, description="The LLM-generated evaluation content.")
+    fingerprint: SkipJsonSchema[str | None] = Field(
+        default=None,
+        description="Identifies the prompts, the model and the rubric behind the answer. "
+        "The evaluator evaluates again if one of them changes.",
+    )
     usage: SkipJsonSchema[LLMUsage | None] = Field(
         default=None,
-        description="The tokens the judging calls behind this result were billed for. A pairwise game adds up "
+        description="The tokens billed for the LLM calls behind this result. A pairwise game adds up "
         "both answer orders. Rubric generation and the evidence recall and citation quality checks are not counted.",
     )
+
+    @property
+    def failed(self) -> bool:
+        return self.exception is not None or self.answer is None
+
+    @field_validator("answer", mode="before")
+    @classmethod
+    def load_answer(cls, answer: Any) -> Any:
+        """Builds the answer from saved fields."""
+        if not isinstance(answer, dict):
+            return answer
+        name = answer.get("answer_format")
+        for answer_format in cls.answer_formats:
+            if name == answer_format.model_fields["answer_format"].default:
+                return _load_as(answer_format, answer)
+            if name is None:
+                with suppress(ValidationError):
+                    return _load_as(answer_format, answer)
+        return _load_as(EvaluationAnswer, answer)
 
     @field_serializer("answer")
     def serialize_answer(self, answer: EvaluationAnswer | None, _info) -> dict[str, Any] | None:
@@ -72,153 +83,130 @@ class EvaluatorResult(BaseModel):
         # Use the actual class's model_dump to get all fields
         return answer.model_dump()
 
-    def strigify_answer(self) -> str:
-        return self.model_dump_json(indent=4)
+    def flatten(self) -> dict[str, Any]:
+        """Returns the result as one row of a table.
 
-
-class RetrievalEvaluatorResult(EvaluatorResult):
-    """Results of a retrieval evaluator.
-    Args:
-        did str: The document ID to which the result corresponds.
-        answer: The LLM-generated evaluation with score and reasoning (typically RetrievalEvaluationAnswer).
-    """
-
-    did: SkipJsonSchema[str] = Field(description="The document ID to which the result corresponds.")
-    answer: (
-        Annotated[RetrievalEvaluationAnswer | RubricCoverageAnswerFormat, Field(discriminator="answer_format")] | None
-    ) = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricCoverageAnswerFormat, RetrievalEvaluationAnswer))
+        The row contains the fields of the answer, except lists and dictionaries. If a field has the name of another
+        column, such as `agent`, its column is `answer_agent`.
+        """
+        columns = ("qid", "evaluator_name", "did", "agent", "agent_a", "agent_b", "winning_agent", "exception")
+        answer = self.answer.model_dump(exclude={"answer_format"}, exclude_none=True) if self.answer else {}
+        fields = {
+            f"answer_{name}" if name in (*columns, "query") else name: value
+            for name, value in {"score": self.score, **answer}.items()
+            if not isinstance(value, (dict, list))
+        }
+        return {**{name: getattr(self, name, None) for name in columns}, **fields}
 
     @property
     def score(self) -> float | int | None:
-        """Convenience property to access the score from the nested answer."""
-        if self.answer and hasattr(self.answer, "score"):
-            return self.answer.score  # type: ignore
-        return None
+        return getattr(self.answer, "score", None)
 
     @property
     def reasoning(self) -> str | None:
-        """Convenience property to access the reasoning from the nested answer."""
-        if self.answer and hasattr(self.answer, "reasoning"):
-            return self.answer.reasoning  # type: ignore
-        return None
+        return getattr(self.answer, "reasoning", None)
 
     def strigify_answer(self) -> str:
-        if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return "No answer available"
+        if self.answer is None:
+            return self.exception or "No answer available"
+        if self.score is None or self.reasoning is None:
+            return self.answer.model_dump_json(indent=4, exclude={"answer_format"})
+        return f"Score: {self.score}\nReasoning: {self.reasoning}"
+
+
+class RetrievalEvaluatorResult(EvaluatorResult):
+    did: SkipJsonSchema[str] = Field(description="The document ID to which the result corresponds.")
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
+        RetrievalEvaluationAnswer,
+        RubricCoverageAnswerFormat,
+        RDNAMEvaluationAnswer,
+    )
 
 
 class AnswerEvaluatorResult(EvaluatorResult):
-    """Results of an answer evaluator for a single agent answer.
-    Args:
-        agent str: The agent that provided the answer.
-        answer: The LLM-generated evaluation with score and reasoning (typically AnswerEvaluationAnswer).
-    """
-
     agent: SkipJsonSchema[str] = Field(description="The agent that provided the answer.")
-    answer: (
-        Annotated[AnswerEvaluationAnswer | RubricPointwiseAnswerFormat, Field(discriminator="answer_format")] | None
-    ) = None
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (
+        RubricPointwiseAnswerFormat,
+        AnswerEvaluationAnswer,
+    )
 
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricPointwiseAnswerFormat, AnswerEvaluationAnswer))
 
-    @property
-    def score(self) -> int | None:
-        """Convenience property to access the score from the nested answer."""
-        if self.answer and hasattr(self.answer, "score"):
-            return self.answer.score  # type: ignore
-        return None
+def get_game_id(agent_a: str, agent_b: str) -> str:
+    """Returns the same id for both orders of the agents.
 
-    @property
-    def reasoning(self) -> str | None:
-        """Convenience property to access the reasoning from the nested answer."""
-        if self.answer and hasattr(self.answer, "reasoning"):
-            return self.answer.reasoning  # type: ignore
-        return None
-
-    def strigify_answer(self) -> str:
-        if self.answer and hasattr(self.answer, "score") and hasattr(self.answer, "reasoning"):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}"  # type: ignore
-        return "No answer available"
+    A hyphen in a name is written as `%2D`. The agents "a-b" and "c" therefore have another id than "a" and "b-c".
+    """
+    return "-".join(sorted(agent.replace("%", "%25").replace("-", "%2D") for agent in (agent_a, agent_b)))
 
 
 class PairwiseGameEvaluatorResult(EvaluatorResult):
-    """Results of a pairwise game evaluator.
-    Args:
-        agent_a str: The first agent that provided the answer.
-        agent_b str: The second agent that provided the answer.
-        answer: The LLM-generated pairwise evaluation (typically PairwiseEvaluationAnswer).
+    """The evaluation of a game.
+
+    Attributes:
+        agent_a: The first agent.
+        agent_b: The second agent. In `answer` and `winner`, "A" is `agent_a` and "B" is `agent_b`. Their order can differ
+            from the order in the call. `winning_agent` is the name of the winner.
+        answer: The answer of the judge.
     """
 
     agent_a: SkipJsonSchema[str]
     agent_b: SkipJsonSchema[str]
-    answer: Annotated[PairwiseEvaluationAnswer | RubricAnswerFormat, Field(discriminator="answer_format")] | None = (
-        None
-    )
+    answer_formats: ClassVar[tuple[type[EvaluationAnswer], ...]] = (RubricAnswerFormat, PairwiseEvaluationAnswer)
+    answer: PairwiseEvaluationAnswer | RubricAnswerFormat | None = None
     a_vs_b_result: PairwiseGameEvaluatorResult | None = None
     b_vs_a_result: PairwiseGameEvaluatorResult | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RubricAnswerFormat, PairwiseEvaluationAnswer))
-
     @property
     def answer_a_analysis(self) -> str | None:
-        """Convenience property to access answer_a_analysis from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.answer_a_analysis
         return None
 
     @property
     def answer_b_analysis(self) -> str | None:
-        """Convenience property to access answer_b_analysis from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.answer_b_analysis
         return None
 
     @property
     def comparison_reasoning(self) -> str | None:
-        """Convenience property to access comparison_reasoning from the nested answer."""
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return self.answer.comparison_reasoning
         return None
 
     @property
     def winner(self) -> Literal["A", "B", "C"] | None:
-        """Convenience property to access winner from the nested answer."""
         if isinstance(self.answer, (PairwiseEvaluationAnswer, RubricAnswerFormat)):
             return self.answer.winner
         return None
+
+    @property
+    def winning_agent(self) -> str | None:
+        """The name of the agent that won, or None for a tie."""
+        return {"A": self.agent_a, "B": self.agent_b}.get(self.winner or "")
 
     def strigify_answer(self) -> str:
         if isinstance(self.answer, PairwiseEvaluationAnswer):
             return f"""Answer A Analysis: {self.answer.answer_a_analysis}
 Answer B Analysis: {self.answer.answer_b_analysis}
 Comparison Reasoning: {self.answer.comparison_reasoning}
-Winner: {self.answer.winner}"""
+Winner: {self.winning_agent or "tie"}"""
         if isinstance(self.answer, RubricAnswerFormat):
-            return f"""Winner: {self.answer.winner}"""
-        return "No answer available"
+            return f"Winner: {self.winning_agent or 'tie'}"
+        return super().strigify_answer()
 
     @computed_field
     @property
     def game_id(self) -> str:
-        """The ID of the pairwise game."""
-        sorted_agents = sorted([self.agent_a, self.agent_b])
-        return f"{sorted_agents[0]}-{sorted_agents[1]}"
+        return get_game_id(self.agent_a, self.agent_b)
 
 
 class EloTournamentResult(BaseModel):
-    """A class to store the results of an Elo tournament between multiple agents."""
+    """The ratings of the agents.
+
+    Each game counts once in `total_games`, `games_played`, `wins`, `loses` and `ties`. `std_dev` shows how much
+    a rating changes with the order of the games. It does not show how certain the rating is.
+    """
 
     evaluator_name: str = "EloTournament"
     agents: list[str]
@@ -265,43 +253,6 @@ class RetrievalComparisonResult(BaseModel):
     agent_a: str
     agent_b: str
     metrics: dict[str, MetricComparison]
-
-
-class RDNAMEvaluatorResult(RetrievalEvaluatorResult):
-    """Specialized retrieval result for RDNAM (answer is typically RDNAMEvaluationAnswer)."""
-
-    answer: RDNAMEvaluationAnswer | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def validate_answer_type(cls, data: Any) -> Any:
-        return _resolve_legacy_answer(data, (RDNAMEvaluationAnswer,))
-
-    @property
-    def intent_match(self) -> float | None:
-        """Convenience property to access intent_match from the nested answer."""
-        if self.answer and hasattr(self.answer, "intent_match"):
-            return self.answer.intent_match  # type: ignore
-        return None
-
-    @property
-    def trustworthiness(self) -> float | None:
-        """Convenience property to access trustworthiness from the nested answer."""
-        if self.answer and hasattr(self.answer, "trustworthiness"):
-            return self.answer.trustworthiness  # type: ignore
-        return None
-
-    def strigify_answer(self) -> str:
-        if (
-            self.answer
-            and hasattr(self.answer, "score")
-            and hasattr(self.answer, "reasoning")
-            and hasattr(self.answer, "intent_match")
-            and hasattr(self.answer, "trustworthiness")
-        ):
-            return f"Score: {self.answer.score}\nReasoning: {self.answer.reasoning}\
-            Intent Match: {self.answer.intent_match}\nTrustworthiness: {self.answer.trustworthiness}"
-        return "No answer available"
 
 
 T_Result = TypeVar("T_Result", bound=EvaluatorResult)

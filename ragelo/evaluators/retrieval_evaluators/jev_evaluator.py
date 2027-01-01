@@ -30,9 +30,11 @@ def _trimmed(document: Document, max_chars: int) -> Document:
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV)
 class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
-    """Asks Jev one yes/no question about the document, or with `boolean_question=False` a score
-    question over the relevance grades. The yes-probability is scaled to the top grade, so on a 0-2
-    scale a document rounds to grade 2 from a probability of 0.75 and to grade 1 from 0.25.
+    """Scores how relevant a document is to the query, with the Jev model instead of an LLM. Jev answers one yes/no
+    question, and the score comes from the probability of a yes.
+
+    The probability is scaled to the highest grade. On a scale from 0 to 2, a probability of 0.75 or more rounds to grade
+    2, and a probability of 0.25 or more to grade 1. With `boolean_question=False`, Jev chooses one of the grades.
     """
 
     config: JevRetrievalEvaluatorConfig
@@ -73,7 +75,10 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
         return int(answer.label)
 
     def _reasoning(self, answer: JevAnswer) -> str:
-        """Answer evaluators quote a document's relevance reasoning in their prompts, so it says what Jev found."""
+        """Returns what Jev found, as a sentence.
+
+        The answer evaluators show it to their judge.
+        """
         if answer.probability is not None:
             return f"Jev gives a probability of {answer.probability:.2f} that the document is relevant."
         return f"Jev's most likely relevance grade: {self.relevance_grades[int(answer.label)]}"
@@ -81,10 +86,10 @@ class JevRetrievalEvaluator(JevEvaluatorMixin, ReasonerEvaluator):
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV_RDNAM)
 class JevRDNAMEvaluator(JevEvaluatorMixin, RDNAMEvaluator):
-    """RDNAM's prompt and relevance grades as Jev score questions, one for the relevance and one per aspect.
+    """Scores how relevant a document is to the query, like `RDNAM`, but with the Jev model instead of an LLM.
 
-    The stored scores are Jev's expected levels, so they are fractional like RDNAM's annotator averages.
-    Jev answers every question on its own, so the aspects are reported without informing the relevance.
+    Jev answers one question about the relevance, and one about each aspect. The aspects do not change the relevance. The
+    score is the expected grade and can have decimals.
     """
 
     config: JevRDNAMEvaluatorConfig
@@ -113,6 +118,10 @@ class JevRDNAMEvaluator(JevEvaluatorMixin, RDNAMEvaluator):
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.JEV_RUBRIC_COVERAGE)
 class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluator):
+    """Checks which criteria of a rubric are covered by a document, with the Jev model instead of an LLM. Jev answers
+    one yes/no question for each criterion. The query needs a rubric first, because Jev cannot write one.
+    """
+
     config: JevRubricCoverageEvaluatorConfig
 
     def _build_message(self, query: Query, document: Document) -> LLMInputPrompt:
@@ -122,7 +131,7 @@ class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluato
                 "instructions": "Does the retrieved document provide the information this question asks about? "
                 + criterion.short_question,
             }
-            for criterion in query.rubric
+            for criterion in self._rubric_for(query)
         }
         document = _trimmed(document, self.config.max_document_chars)
         prompt = super()._build_message(query, document)
@@ -131,13 +140,15 @@ class JevRubricCoverageEvaluator(JevRubricEvaluatorMixin, RubricCoverageEvaluato
     def _process_answer(self, llm_response: LLMResponseType[BaseModel], query: Query) -> LLMResponseType[BaseModel]:
         addressed = {
             criterion.criterion_name: self._jev_answer(llm_response, criterion.criterion_name).is_yes
-            for criterion in query.rubric
+            for criterion in self._rubric_for(query)
         }
         found = ", ".join(name for name, is_addressed in addressed.items() if is_addressed) or "none"
         verdicts = self._rubric_schema(query)(reasoning=f"Criteria Jev found addressed: {found}", **addressed)
         processed = super()._process_answer(
             LLMResponseType(raw_answer=llm_response.raw_answer, parsed_answer=verdicts), query
         )
-        for judged in processed.parsed_answer.criteria:
-            judged.probability = self._jev_answer(llm_response, judged.criterion.criterion_name).probability
+        for criterion_evaluation in processed.parsed_answer.criteria:
+            criterion_evaluation.probability = self._jev_answer(
+                llm_response, criterion_evaluation.criterion.criterion_name
+            ).probability
         return processed

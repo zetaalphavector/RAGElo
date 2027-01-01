@@ -6,9 +6,7 @@ from ragelo.utils import string_to_template
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.REASONER)
 class ReasonerEvaluator(BaseRetrievalEvaluator[ReasonerEvaluatorConfig]):
-    """
-    A document Evaluator that explicitly asks for the reasoning for why a document is relevant.
-    """
+    """Scores how relevant a document is to the query. The judge also writes one sentence that explains the score."""
 
     config: ReasonerEvaluatorConfig
     relevance_grades = (

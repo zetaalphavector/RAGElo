@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
@@ -36,9 +34,11 @@ class VercelJevProvider(JevProvider):
         client: httpx.AsyncClient | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        super().__init__(config)
-        self.__client = client or httpx.AsyncClient(timeout=config.timeout)
+        super().__init__(config, client)
         self.__sleep = sleep
+
+    def _create_client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(timeout=self.config.timeout)
 
     async def _request(self, state: JevState, questions: JevQuestions) -> LLMResponseType[JevResponse]:
         response = await self.__post({"state": state, "questions": questions})
@@ -71,10 +71,10 @@ class VercelJevProvider(JevProvider):
         }
         for attempt in range(self.config.max_retries):
             try:
-                response = await self.__client.post(self.config.api_base, headers=headers, json=body)
+                response = await self._get_client().post(self.config.api_base, headers=headers, json=body)
             except httpx.TransportError:
                 response = None
             if response is not None and response.status_code not in RETRIED_STATUSES:
                 return response
             await self.__sleep(min(0.5 * 2**attempt, 5.0))
-        return await self.__client.post(self.config.api_base, headers=headers, json=body)
+        return await self._get_client().post(self.config.api_base, headers=headers, json=body)

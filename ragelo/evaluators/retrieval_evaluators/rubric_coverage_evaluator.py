@@ -1,7 +1,5 @@
 """Evaluator that grades a document by which of a query's rubric criteria it addresses"""
 
-from __future__ import annotations
-
 from pydantic import BaseModel, Field, create_model
 
 from ragelo.evaluators.retrieval_evaluators.base_retrieval_evaluator import (
@@ -20,20 +18,12 @@ from ragelo.utils import string_to_template
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.RUBRIC_COVERAGE)
 class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[RubricCoverageEvaluatorConfig]):
-    """A retrieval evaluator that asks, per criterion, whether a document addresses it.
+    """Checks which criteria of a rubric are covered by a document. The score is the number of covered criteria. If the
+    query has no rubric, RAGElo generates one.
 
-    Where a relevance evaluator asks for one holistic score, this decomposes the judgement into
-    the query's rubric (`query.rubric`) and asks the LLM to verify each criterion separately, so
-    the judgement is inspectable criterion by criterion. The rubric is an artifact settled before
-    judging starts: supplied on the query, seeded from `config.rubrics`, or generated in the
-    prepare phase from `config.rubric_source` (the pooled documents or the reference answer).
-
-    With `config.graduated_scoring` each criterion is scored 0 to `config.max_score` with its own
-    reasoning instead of a yes/no flag.
-
-    The result carries the addressed criteria, letting the same judgement feed both flat qrels
-    (`score` = how many criteria the document addresses, fractional when graduated) and
-    subtopic qrels for coverage measures such as `StRecall` and `alpha_nDCG`.
+    The judge evaluates each criterion separately. With `graduated_scoring`, each criterion gets a score from 0 to
+    `max_score` and its own reasoning. The result also lists the covered criteria. The coverage metrics, such as `StRecall`,
+    use that list.
     """
 
     config: RubricCoverageEvaluatorConfig
@@ -55,7 +45,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         For each criterion, decide whether the retrieved document addresses it.
         {%- endif %}
 
-        Judge the document, not the question, and judge each criterion on its own:
+        Evaluate the document, not the question, and evaluate each criterion on its own:
         - A criterion is addressed only if the document states the information the criterion asks for.
         - Sharing a system name, a process name or vocabulary with the question does not address a
           criterion if the document does not carry the information itself.
@@ -145,7 +135,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         if self.config.graduated_scoring:
             criteria = [
                 CriterionEvaluationPointwise(
-                    criterion=criterion,
+                    criterion=criterion.model_copy(deep=True),
                     reasoning=response[criterion.criterion_name]["reasoning"],
                     fulfillment=response[criterion.criterion_name]["score"] / self.config.max_score,
                 )
@@ -155,7 +145,7 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
         else:
             criteria = [
                 CriterionEvaluationPointwise(
-                    criterion=criterion,
+                    criterion=criterion.model_copy(deep=True),
                     reasoning="",
                     fulfillment=bool(response.get(criterion.criterion_name)),
                 )
@@ -170,6 +160,5 @@ class RubricCoverageEvaluator(RubricEvaluatorMixin, BaseRetrievalEvaluator[Rubri
                 criteria_addressed=addressed,
                 criteria=criteria,
                 score=sum(float(item.fulfillment) for item in criteria),
-                rubric_fingerprint=query.rubric_fingerprint,
             ),
         )

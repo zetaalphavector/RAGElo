@@ -66,11 +66,11 @@ class TestStreaming:
 
 
 class TestLoader:
-    def test_download_keeps_the_judged_segments_and_load_drops_the_ids_the_corpus_does_not_have(
+    def test_download_keeps_the_labelled_segments_and_load_drops_the_ids_the_corpus_does_not_have(
         self, tmp_path: Path, caplog
     ):
-        first, first_offsets = corpus_file("00", ["not judged", "about vicarious trauma"])
-        second, second_offsets = corpus_file("01", ["about disability insurance", "also not judged"])
+        first, first_offsets = corpus_file("00", ["not labelled", "about vicarious trauma"])
+        second, second_offsets = corpus_file("01", ["about disability insurance", "also not labelled"])
         tar = tar_of(
             {"c/msmarco_v2.1_doc_segmented_01.json.gz": second, "c/msmarco_v2.1_doc_segmented_00.json.gz": first}
         )

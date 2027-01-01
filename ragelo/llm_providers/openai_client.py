@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import json
 from typing import Any, TypeVar
 
@@ -18,27 +16,13 @@ T_Schema = TypeVar("T_Schema", bound=BaseModel)
 
 @LLMProviderFactory.register(LLMProviderTypes.OPENAI)
 class OpenAIProvider(BaseLLMProvider):
-    """A Wrapper over the OpenAI client."""
-
     config: OpenAIConfiguration
     api_key_env_var: str = "OPENAI_API_KEY"
 
     def __init__(self, config: OpenAIConfiguration, client: AsyncOpenAI | None = None) -> None:
-        super().__init__(config)
-        self.__openai_client = client or self.__get_openai_client(config)
+        super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
-        """Calls the OpenAI API asynchronously.
-
-        Args:
-            input: A LLMInputPrompt object containing the system prompt, user message, or a list of messages.
-            response_schema: The schema of the response (typically an EvaluationAnswer subclass like
-                RetrievalEvaluationAnswer or AnswerEvaluationAnswer). This is the schema the LLM should fill in.
-        Returns:
-            The response from the OpenAI Responses API. The LLMResponseType.raw_answer contains the raw LLM response
-            as a string and the LLMResponseType.parsed_answer contains the parsed response as an instance
-            of response_schema.
-        """
         llm_input: str | list[dict[str, str]]
         if input.messages:
             llm_input = input.messages
@@ -69,7 +53,7 @@ class OpenAIProvider(BaseLLMProvider):
                 last = llm_input[-1]
                 llm_input = [*llm_input[:-1], {**last, "content": last["content"] + suffix}]
             try:
-                answer = await self.__openai_client.responses.create(
+                answer = await self._get_client().responses.create(
                     input=llm_input,  # type: ignore
                     text=ResponseTextConfigParam(
                         format=ResponseFormatTextJSONSchemaConfigParam(
@@ -87,24 +71,22 @@ class OpenAIProvider(BaseLLMProvider):
             try:
                 parsed_answer = response_schema.model_validate_json(raw_answer)
             except ValidationError as e:
-                raise ValueError(
-                    f"Failed to parse raw JSON answer {raw_answer} into the response schema {response_schema}: {e}"
-                ) from e
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema, e)) from e
 
         else:
             try:
-                answer = await self.__openai_client.responses.parse(
+                answer = await self._get_client().responses.parse(
                     text_format=response_schema,
                     input=llm_input,  # type: ignore
                     **call_kwargs,
                 )
+            except ValidationError as e:
+                raw_answer = str(e.errors()[0]["input"])
+                raise ValueError(self.__describe_invalid_answer(raw_answer, response_schema, e)) from e
             except Exception as e:
                 raise ValueError(f"OpenAI request failed: {e}") from e
             if not isinstance(answer.output_parsed, response_schema):
-                raise ValueError(
-                    f"OpenAI failed to parse response into the response schema {response_schema}. "
-                    f"The response was: {answer.output_text}"
-                )
+                raise ValueError(self.__describe_invalid_answer(answer.output_text, response_schema))
             parsed_answer = answer.output_parsed
             raw_answer = answer.output_text
 
@@ -118,21 +100,31 @@ class OpenAIProvider(BaseLLMProvider):
             )
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=parsed_answer, usage=usage)
 
-    @staticmethod
-    def __get_openai_client(openai_config: OpenAIConfiguration) -> AsyncOpenAI:
-        if openai_config.api_type == "azure":
-            if openai_config.api_base is None:
+    def __describe_invalid_answer(
+        self, raw_answer: str, response_schema: type[BaseModel], error: ValidationError | None = None
+    ) -> str:
+        reason = f"If it is empty or cut, set a higher max_tokens (now {self.config.max_tokens})."
+        if error and (detail := error.errors()[0])["type"] != "json_invalid":
+            reason = f"The problem is in {'.'.join(map(str, detail['loc']))}: {detail['msg']}."
+        return (
+            f"The answer of the model does not have the format {response_schema.__name__}. {reason} The answer was: "
+            f"{raw_answer}"
+        )
+
+    def _create_client(self) -> AsyncOpenAI:
+        if self.config.api_type == "azure":
+            if self.config.api_base is None:
                 raise ValueError("Azure-OpenAI base url (api_base) not found in configuration.")
             return AsyncAzureOpenAI(
-                azure_endpoint=openai_config.api_base,
-                api_key=openai_config.api_key.get_secret_value(),
-                api_version=openai_config.api_version,
+                azure_endpoint=self.config.api_base,
+                api_key=self.config.api_key.get_secret_value(),
+                api_version=self.config.api_version,
             )
-        elif openai_config.api_type in ("openai", "open_ai", None):
+        elif self.config.api_type in ("openai", "open_ai", None):
             return AsyncOpenAI(
-                base_url=openai_config.api_base,
-                api_key=openai_config.api_key.get_secret_value(),
-                organization=openai_config.org,
+                base_url=self.config.api_base,
+                api_key=self.config.api_key.get_secret_value(),
+                organization=self.config.org,
             )
         else:
-            raise ValueError(f"Unknown OpenAI api type: {openai_config.api_type}")
+            raise ValueError(f"Unknown OpenAI api type: {self.config.api_type}")

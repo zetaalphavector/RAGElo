@@ -1,6 +1,7 @@
 import asyncio
 import json
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import httpx
@@ -14,6 +15,7 @@ from ragelo.llm_providers import VercelJevProvider
 from ragelo.types import Document, LLMInputPrompt, PairwiseGame, Query
 from ragelo.types.answer_formats import Criterion, RDNAMEvaluationAnswer, RetrievalEvaluationAnswer
 from ragelo.types.configurations import VercelJevConfiguration
+from ragelo.types.evaluables import AgentAnswer, ChatMessage
 from ragelo.types.formats import JevResponse, LLMUsage
 from ragelo.utils import call_async_fn
 
@@ -443,7 +445,7 @@ class TestJevBatching:
 
     def test_the_documents_of_a_query_share_a_request_and_keep_their_own_answers(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests), n_threads=3)
         query = self.query("q", [0.9, 0.1, 0.5])
 
         evaluator.evaluate_all_evaluables(query)
@@ -458,7 +460,7 @@ class TestJevBatching:
     def test_batches_are_capped_and_never_mix_queries(self):
         requests: list[dict[str, Any]] = []
         provider = self.provider(requests, batch_size=2)
-        evaluator = get_retrieval_evaluator("jev", llm_provider=provider, n_processes=5)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=provider, n_threads=5)
         experiment = Experiment(experiment_name="batches", save_on_disk=False)
         for query in (self.query("a", [0.9, 0.8, 0.7]), self.query("b", [0.1, 0.2])):
             experiment.add_query(query)
@@ -476,20 +478,102 @@ class TestJevBatching:
         evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests))
         one, other = self.query("q", [0.9, 0.8]), self.query("q", [0.1, 0.2])
 
-        async def judge_both_at_once() -> None:
+        async def evaluate_both_at_once() -> None:
             pairs = [(query, document) for query in (one, other) for document in query.retrieved_docs.values()]
-            await asyncio.gather(*(evaluator.evaluate_async(pair) for pair in pairs))
+            await asyncio.gather(*(evaluator.evaluate_async(*pair) for pair in pairs))
 
-        call_async_fn(judge_both_at_once)
+        call_async_fn(evaluate_both_at_once)
 
         assert len(requests) == 2
         for request in requests:
             probabilities = sorted(float(state.split("p=")[1][:3]) for state in request["state"].values())
             assert probabilities in ([0.8, 0.9], [0.1, 0.2])
 
+    def test_two_event_loops_never_share_a_request(self):
+        requests: list[dict[str, Any]] = []
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_wait=0.2))
+        query = self.query("q", [0.9, 0.1])
+        first, second = query.retrieved_docs.values()
+
+        with ThreadPoolExecutor() as pool:
+            other_loop = pool.submit(evaluator.evaluate, query, first)
+            result = asyncio.run(asyncio.wait_for(evaluator.evaluate_async(query, second), timeout=2))
+            assert (other_loop.result(timeout=2).answer.score, result.answer.score) == (1.8, 0.2)
+        assert len(requests) == 2
+
+    def test_a_cancelled_evaluation_does_not_block_the_others(self):
+        requests: list[dict[str, Any]] = []
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_wait=0.05))
+        query = self.query("q", [0.9, 0.1, 0.5])
+
+        async def cancel_the_first() -> list[Any]:
+            documents = query.retrieved_docs.values()
+            tasks = [asyncio.ensure_future(evaluator.evaluate_async(query, document)) for document in documents]
+            await asyncio.sleep(0.01)
+            tasks[0].cancel()
+            return await asyncio.wait_for(asyncio.gather(*tasks[1:]), timeout=2)
+
+        assert [result.answer.score for result in call_async_fn(cancel_the_first)] == [0.2, 1.0]
+        assert "p=0.9" not in str(requests)
+
+    @pytest.mark.parametrize("batch_size", [1, 2])
+    def test_a_failed_request_for_one_document_is_not_repeated(self, batch_size):
+        requests = []
+
+        def refuse(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(400, json={"detail": "refused"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
+        config = VercelJevConfiguration(api_key=SecretStr("k"), batch_size=batch_size)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=VercelJevProvider(config, client=client))
+
+        with pytest.warns(UserWarning):
+            evaluator.evaluate_all_evaluables(self.query("q", [0.9]))
+        assert len(requests) == 1
+
+    def test_a_cancelled_evaluation_is_not_asked_again_after_a_failed_batch(self):
+        requests: list[dict[str, Any]] = []
+        provider = self.provider(requests, fail_merged=True, batch_wait=0)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=provider)
+        query = self.query("q", [0.9, 0.1])
+        ask = provider._request
+
+        async def cancel_the_first() -> Any:
+            tasks: list[asyncio.Future[Any]] = []
+
+            async def cancel_and_ask(state, questions):
+                if isinstance(state, dict):
+                    tasks[0].cancel()
+                    await asyncio.sleep(0)
+                return await ask(state, questions)
+
+            provider._request = cancel_and_ask
+            tasks += [
+                asyncio.ensure_future(evaluator.evaluate_async(query, document))
+                for document in query.retrieved_docs.values()
+            ]
+            return await asyncio.wait_for(tasks[1], timeout=2)
+
+        assert call_async_fn(cancel_the_first).answer.score == 0.2
+        assert ["p=0.9" in str(request) for request in requests] == [True, False]
+
+    def test_the_rubrics_option_works_for_one_document(self):
+        rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        evaluator = get_retrieval_evaluator("jev_rubric_coverage", self.provider([]), rubrics={"q": rubric})
+        query = self.query("q", [0.9])
+
+        result = asyncio.run(asyncio.wait_for(evaluator.evaluate_async(query, query.retrieved_docs["q-d0"]), 2))
+        assert result.answer.criteria_addressed == ["names_capital"]
+
+    def test_a_prompt_without_questions_raises_an_error(self):
+        call = self.provider([]).call_async(LLMInputPrompt(user_message="p=0.9", batch_key="q"), JevResponse)
+        with pytest.raises(ValueError, match="typed questions"):
+            asyncio.run(asyncio.wait_for(call, 2))
+
     def test_a_batch_size_of_one_asks_every_document_alone(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_processes=3)
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, batch_size=1), n_threads=3)
 
         evaluator.evaluate_all_evaluables(self.query("q", [0.9, 0.1, 0.5]))
 
@@ -497,9 +581,7 @@ class TestJevBatching:
 
     def test_a_merged_request_that_fails_is_asked_again_one_document_at_a_time(self):
         requests: list[dict[str, Any]] = []
-        evaluator = get_retrieval_evaluator(
-            "jev", llm_provider=self.provider(requests, fail_merged=True), n_processes=3
-        )
+        evaluator = get_retrieval_evaluator("jev", llm_provider=self.provider(requests, fail_merged=True), n_threads=3)
         query = self.query("q", [0.9, 0.1, 0.5])
 
         evaluator.evaluate_all_evaluables(query)
@@ -548,7 +630,8 @@ class TestJevAnswerBatching:
             a = quality(state, "Agent A's Answer]" if rubric_game else "Assistant A]")
             b = quality(state, "Agent B's Answer]" if rubric_game else "Assistant B]")
             winner = "A" if a > b else "B" if b > a else "C"
-            return {"type": "choice", "choice": winner, "probabilities": {w: float(w == winner) for w in "ABC"}}
+            probabilities = {w: float(w == winner) for w in "ABC"}
+            return {"type": "choice", "choice": winner, "probabilities": probabilities, "confidence": 0.35}
 
         def handler(request: httpx.Request) -> httpx.Response:
             body = json.loads(request.content)
@@ -574,18 +657,22 @@ class TestJevAnswerBatching:
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
 
-        get_answer_evaluator("jev", llm_provider=self.provider(requests), n_processes=3).evaluate_experiment(
-            experiment
-        )
+        get_answer_evaluator("jev", llm_provider=self.provider(requests), n_threads=3).evaluate_experiment(experiment)
 
         assert [len(request["state"]) for request in requests] == [3]
         scores = {agent: answer.evaluations["jev"].answer.score for agent, answer in experiment["q"].answers.items()}
         assert scores == {"poor": 0, "fair": 1, "good": 2}
 
+    def test_a_conversation_is_shown(self):
+        requests: list[dict[str, Any]] = []
+        answer = AgentAnswer(qid="q", agent="chat", conversation=[ChatMessage(sender="Agent", content="Say q=2")])
+        evaluator = get_answer_evaluator("jev", llm_provider=self.provider(requests))
+        assert evaluator.evaluate(Query(qid="q", query="capital?"), answer).answer.score == 2
+
     def test_the_games_of_a_query_share_one_request_per_answer_order(self):
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
-        evaluator = get_answer_evaluator("jev_pairwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_pairwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 
@@ -606,7 +693,7 @@ class TestJevAnswerBatching:
             Criterion(criterion_name="names_capital", short_question="Does the response name the capital?"),
             Criterion(criterion_name="is_short", short_question="Is the response short?"),
         ]
-        evaluator = get_answer_evaluator("jev_rubric_pointwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_rubric_pointwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 
@@ -625,7 +712,7 @@ class TestJevAnswerBatching:
         requests: list[dict[str, Any]] = []
         experiment = self.experiment()
         experiment["q"].rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
-        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider(requests), n_processes=3)
+        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider(requests), n_threads=3)
 
         evaluator.evaluate_experiment(experiment)
 
@@ -637,3 +724,12 @@ class TestJevAnswerBatching:
             for game in experiment["q"].pairwise_games.values()
         }
         assert winners == {("fair", "good"): "B", ("fair", "poor"): "A", ("good", "poor"): "A"}
+
+    def test_the_confidence_of_jev_is_kept(self):
+        experiment = self.experiment()
+        experiment["q"].rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        evaluator = get_answer_evaluator("jev_rubric_pairwise", llm_provider=self.provider([]))
+        evaluator.evaluate_experiment(experiment)
+
+        games = experiment["q"].pairwise_games.values()
+        assert {game.evaluations["jev_rubric_pairwise"].answer.mean_confidence for game in games} == {0.35}

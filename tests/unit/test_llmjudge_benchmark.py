@@ -25,7 +25,7 @@ class TestLLMJudgeLoader:
             ("test", {"q2": {"p2": 2, "p3": 1}}),
         ],
     )
-    def test_load_keeps_only_what_the_split_judged(self, split, expected_qrels):
+    def test_load_keeps_only_what_the_split_labelled(self, split, expected_qrels):
         data = load(DATA_DIR, split)
 
         assert data.qrels == expected_qrels
@@ -33,7 +33,7 @@ class TestLLMJudgeLoader:
         assert data.passages.keys() == {did for labels in expected_qrels.values() for did in labels}
         assert data.n_pairs == 2
 
-    def test_experiment_holds_the_judged_pairs_without_the_human_labels(self, tmp_path):
+    def test_experiment_holds_the_labelled_pairs_without_the_human_labels(self, tmp_path):
         dataset = get_dataset("llmjudge", data_dir=DATA_DIR, split="dev")
 
         experiment = dataset.to_experiment("llmjudge_dev", save_path=str(tmp_path / "llmjudge_dev.json"))
@@ -64,7 +64,7 @@ class TestLLMJudgeRunner:
         dataset = get_dataset("llmjudge", data_dir=DATA_DIR, split="test")
         evaluator = dataset.get_evaluator(variant, llm_provider_mock)
 
-        judgments = dataset.judge(evaluator, f"test_{variant}_mock", tmp_path)
+        judgments = dataset.evaluate(evaluator, f"test_{variant}_mock", tmp_path)
 
         assert judgments.scores["q2"].keys() == dataset.data.qrels["q2"].keys()
 
@@ -72,12 +72,12 @@ class TestLLMJudgeRunner:
         dataset = get_dataset("llmjudge", data_dir=DATA_DIR, split="test")
         evaluator = get_retrieval_evaluator("reasoner", llm_provider=llm_provider_mock_retrieval)
 
-        scores = dataset.judge(evaluator, "test_reasoner_mock", tmp_path).scores
+        scores = dataset.evaluate(evaluator, "test_reasoner_mock", tmp_path).scores
 
         assert scores == {"q2": {"p2": 2, "p3": 2}}
         assert llm_provider_mock_retrieval.async_call_mocker.call_count == 2
 
-        assert dataset.judge(evaluator, "test_reasoner_mock", tmp_path).scores == scores
+        assert dataset.evaluate(evaluator, "test_reasoner_mock", tmp_path).scores == scores
         assert llm_provider_mock_retrieval.async_call_mocker.call_count == 2
 
     def test_a_failed_evaluation_is_counted_and_left_out_of_the_scores(self, llm_provider_mock_retrieval, tmp_path):
@@ -92,7 +92,7 @@ class TestLLMJudgeRunner:
         llm_provider_mock_retrieval.async_call_mocker = AsyncMock(side_effect=fail_on_p3)
         evaluator = get_retrieval_evaluator("reasoner", llm_provider=llm_provider_mock_retrieval)
 
-        judgments = dataset.judge(evaluator, "one_failure", tmp_path)
+        judgments = dataset.evaluate(evaluator, "one_failure", tmp_path)
 
         assert (judgments.scores, judgments.n_failed) == ({"q2": {"p2": 2}}, 1)
 
@@ -100,18 +100,18 @@ class TestLLMJudgeRunner:
 class TestThroughput:
     def test_runs_stay_apart_and_the_median_is_taken_at_the_latest_parallelism(self, tmp_path):
         path = tmp_path / "throughput.json"
-        record(path, Run(evaluations=500, seconds=10.0, n_processes=32))
-        record(path, Run(evaluations=500, seconds=25.0, n_processes=16))
-        record(path, Run(evaluations=500, seconds=20.0, n_processes=16))
-        record(path, Run(evaluations=2, seconds=60.0, n_processes=16))
+        record(path, Run(evaluations=500, seconds=10.0, n_threads=32))
+        record(path, Run(evaluations=500, seconds=25.0, n_threads=16))
+        record(path, Run(evaluations=500, seconds=20.0, n_threads=16))
+        record(path, Run(evaluations=2, seconds=60.0, n_threads=16))
 
-        after_a_cached_run = record(path, Run(evaluations=0, seconds=0.1, n_processes=16))
+        after_a_cached_run = record(path, Run(evaluations=0, seconds=0.1, n_threads=16))
 
         assert [run.per_second for run in after_a_cached_run.runs] == [50.0, 20.0, 25.0]
         assert after_a_cached_run.cell() == "22.5 [20.0-25.0] (x16, 2 runs)"
 
     def test_the_parallelism_names_the_calls_behind_one_evaluation(self):
-        five_annotators = Throughput((Run(evaluations=500, seconds=50.0, n_processes=16, calls_per_evaluation=5),))
+        five_annotators = Throughput((Run(evaluations=500, seconds=50.0, n_threads=16, calls_per_evaluation=5),))
 
         assert five_annotators.cell() == "10.0 (x16, 5 calls each, 1 run)"
         assert Throughput().cell() == "-"
@@ -123,8 +123,8 @@ def judgments(scores: dict[str, dict[str, float]]) -> Judgments:
 
 class TestCommonPairs:
     def test_rows_are_compared_on_the_pairs_every_judge_scored(self):
-        judged = [judgments({"q": {"a": 2, "b": 1}}), judgments({"q": {"a": 0}}), judgments({})]
-        assert common_pairs(judged) == {("q", "a")}, "a judge that scored nothing must not empty every row"
+        outcomes = [judgments({"q": {"a": 2, "b": 1}}), judgments({"q": {"a": 0}}), judgments({})]
+        assert common_pairs(outcomes) == {("q", "a")}, "a judge that scored nothing must not empty every row"
 
     def test_no_judge_scored_anything(self):
         assert common_pairs([judgments({})]) == set()
@@ -138,11 +138,11 @@ class TestRanking:
         """Two queries the judge ranks perfectly and two it ranks backwards: which ones a resample
         draws decides the estimate, so the interval spans both signs."""
         human = {f"q{i}": {"a": 0, "b": 1, "c": 2} for i in range(4)}
-        judged = {
+        predictions = {
             qid: dict(labels) if qid in ("q0", "q1") else {"a": 2, "b": 1, "c": 0} for qid, labels in human.items()
         }
 
-        low, high = spearman_interval(human, judged, n_resamples=200)
+        low, high = spearman_interval(human, predictions, n_resamples=200)
 
         assert low < 0 < high
         assert spearman_interval(human, human, n_resamples=50) == (1.0, 1.0)

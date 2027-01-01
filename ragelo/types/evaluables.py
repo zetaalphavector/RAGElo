@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import logging
-import warnings
-from typing import Any, Generic
+from typing import Any, ClassVar, Generic, Self
 
 from pydantic import BaseModel, computed_field, field_validator, model_validator
-from typing_extensions import Self
 
-from ragelo.types.results import AnswerEvaluatorResult, PairwiseGameEvaluatorResult, RetrievalEvaluatorResult, T_Result
+from ragelo.types.results import (
+    AnswerEvaluatorResult,
+    EvaluatorResult,
+    PairwiseGameEvaluatorResult,
+    RetrievalEvaluatorResult,
+    T_Result,
+    get_game_id,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -21,12 +26,15 @@ class ChatMessage(BaseModel):
 
 
 class Evaluable(BaseModel, Generic[T_Result]):
-    """A base class for objects that can be evaluated. Either a retrieved document or an agent answer.
-    Args:
-        evaluation Optional[EvaluatorResult]: The result of the evaluation.
-        metadata Optional[dict[str, Any]]: Metadata that can be templated in the prompt.
+    """Base class for documents, answers and games.
+
+    Attributes:
+        qid: The id of the query.
+        evaluations: The evaluations, by the name of the evaluator.
+        metadata: Values that you can use in a prompt.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]]
     qid: str
     metadata: dict[str, Any] | None = None
     evaluations: dict[str, T_Result] = {}
@@ -46,7 +54,7 @@ class Evaluable(BaseModel, Generic[T_Result]):
         if self.metadata is None:
             self.metadata = {}
         for k in metadata:
-            if k in self.metadata:
+            if k in self.metadata and self.metadata[k] != metadata[k]:
                 logger.warning(
                     f"Metadata {k} for {self.__class__.__name__}"
                     " is being overwritten!\n"
@@ -57,14 +65,15 @@ class Evaluable(BaseModel, Generic[T_Result]):
 
 
 class Document(Evaluable[RetrievalEvaluatorResult]):
-    """A document retrieved by an agent in response to a query.
-    Args:
-        did str: The document ID.
-        text str: The text of the document.
-        retrieved_by dict[str, float]: If a document was retrieved by multiple agents,
-            the score attributed by each agent for this document.
+    """A document retrieved by an agent.
+
+    Attributes:
+        did: The id of the document.
+        text: The text of the document.
+        retrieved_by: The score from each agent that retrieved the document.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]] = RetrievalEvaluatorResult
     did: str
     text: str
     retrieved_by: dict[str, float] = {}
@@ -78,15 +87,10 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
                 raise ValueError("did must be a string or convertible to a string")
         return v
 
-    def add_retrieved_by(self, agent: str, score: float | None = None, force: bool = False, exist_ok: bool = False):
+    def add_retrieved_by(self, agent: str, score: float | None = None, force: bool = False):
         """Adds the score of an agent that retrieved the document."""
-        if agent in self.retrieved_by and not force:
-            if not exist_ok:
-                logger.info(f"Document with did {self.did} already retrieved by agent {agent}")
-            return
-        if score is None:
-            score = 1.0
-        self.retrieved_by[agent] = score
+        if force or agent not in self.retrieved_by:
+            self.retrieved_by[agent] = 1.0 if score is None else float(score)
 
     def __str__(self) -> str:
         if len(self.text) > 100:
@@ -114,28 +118,15 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
                     did = metadata[valid_id_fields[0]]
             did = did or "<no_did>"
             document = cls(qid=qid, did=did, text=document, retrieved_by=retrieved_by)
+        elif metadata:
+            document = document.model_copy(update={"metadata": dict(document.metadata or {})})
         document.add_metadata(metadata)
         return document
 
-    @classmethod
-    def assemble_document(
-        cls,
-        document: Self | str,
-        qid: str | None = None,
-        did: str | None = None,
-        retrieved_by: dict[str, float] | None = None,
-        metadata: dict[str, Any] | None = None,
-    ) -> Self:
-        retrieved_by = retrieved_by or {}
-        warnings.warn("assemble_document() is deprecated, use build() instead", DeprecationWarning, stacklevel=2)
-        return cls.build(document, qid, did=did, retrieved_by=retrieved_by, metadata=metadata)
-
     @property
     def evaluation(self):
-        """Returns the first available evaluation for backwards compatibility with templates."""
-        if not self.evaluations:
-            return None
-        return next(iter(self.evaluations.values()))
+        """Returns the first evaluation that did not fail."""
+        return next((evaluation for evaluation in self.evaluations.values() if not evaluation.failed), None)
 
     @staticmethod
     def assemble_documents(
@@ -158,17 +149,41 @@ class Document(Evaluable[RetrievalEvaluatorResult]):
         return assembled_docs
 
 
-class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
-    """An answer generated by an agent in response to a query.
-    Args:
-        agent str: The agent that provided the answer.
-        text str: The text of the answer.
-        conversation Optional[list[ChatMessage]]: The conversation between the user and the agent.
+class ToolCall(BaseModel):
+    """A tool call made by an agent.
+
+    Attributes:
+        name: The name of the tool.
+        input: The input of the call.
+        result: The result of the call. Use None if you did not record it.
     """
 
+    name: str
+    input: dict[str, Any] | str
+    result: str | None = None
+
+
+class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
+    """The answer of an agent to a query.
+
+    It has either a text or a conversation.
+
+    Attributes:
+        agent: The name of the agent.
+        text: The text of the answer.
+        conversation: The messages between the user and the agent.
+        tool_calls: The tool calls of the agent, in order. Use None if you did not record them. Use [] if there
+            were none.
+        files: The files written by the agent. `did` is the file name. Use None if you did not record them. Use []
+            if there were none.
+    """
+
+    result_type: ClassVar[type[EvaluatorResult]] = AnswerEvaluatorResult
     agent: str
     text: str | None = None
     conversation: list[ChatMessage] | None = None
+    tool_calls: list[ToolCall] | None = None
+    files: list[Document] | None = None
 
     @field_validator("conversation", mode="before")
     @classmethod
@@ -221,54 +236,44 @@ class AgentAnswer(Evaluable[AnswerEvaluatorResult]):
         cls,
         answer: Self | str,
         qid: str,
-        agent: str | None = None,
+        agent: str = "<no_agent>",
         metadata: dict[str, Any] | None = None,
     ) -> AgentAnswer:
         """Assembles an AgentAnswer object from a string or an AgentAnswer object."""
         if isinstance(answer, str):
-            if agent is None:
-                raise ValueError("agent must be provided if answer is a string")
             answer = cls(agent=agent, qid=qid, text=answer)
+        elif metadata:
+            answer = answer.model_copy(update={"metadata": dict(answer.metadata or {})})
         answer.add_metadata(metadata)
         return answer
 
 
 class PairwiseGame(Evaluable[PairwiseGameEvaluatorResult]):
-    """A game to be played between two agent answers.
-    Args:
-        agent_a_answer AgentAnswer: The answer provided by the first agent.
-        agent_b_answer AgentAnswer: The answer provided by the second agent.
+    """Two answers to the same query, to compare.
+
+    Attributes:
+        agent_a_answer: The answer of the first agent.
+        agent_b_answer: The answer of the second agent.
     """
 
+    result_type: ClassVar[type[EvaluatorResult]] = PairwiseGameEvaluatorResult
     agent_a_answer: AgentAnswer
     agent_b_answer: AgentAnswer
-    reversed: bool = False
 
     @model_validator(mode="before")
     @classmethod
     def ensure_agent_order(cls, values):
         agent_a_answer = values.get("agent_a_answer")
         agent_b_answer = values.get("agent_b_answer")
-        reversed_order = values.get("reversed", False)
-        if reversed_order:
-            warnings.warn(
-                "PairwiseGame.reversed is deprecated; use model_construct for internal swapped games",
-                DeprecationWarning,
-                stacklevel=2,
-            )
         agent_answers = sorted(
             [agent_a_answer, agent_b_answer],
-            reverse=reversed_order,
             key=lambda answer: answer["agent"] if isinstance(answer, dict) else answer.agent,
         )
         values["agent_a_answer"] = agent_answers[0]
         values["agent_b_answer"] = agent_answers[1]
-        values["reversed"] = False
         return values
 
     @computed_field
     @property
     def game_id(self) -> str:
-        """The ID of the pairwise game."""
-        sorted_agents = sorted([self.agent_a_answer.agent, self.agent_b_answer.agent])
-        return f"{sorted_agents[0]}-{sorted_agents[1]}"
+        return get_game_id(self.agent_a_answer.agent, self.agent_b_answer.agent)

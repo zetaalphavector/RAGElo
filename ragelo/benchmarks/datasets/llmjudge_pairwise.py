@@ -1,8 +1,6 @@
 """Pairwise preference on LLMJudge: two passages of one query with different human labels stand in for two
 agents' answers, and the judge should prefer the one the assessors graded higher."""
 
-from __future__ import annotations
-
 import random
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -49,7 +47,7 @@ class Preferences:
 
     @property
     def accuracy(self) -> float | None:
-        """None when no game was judged. A game with a failed answer order is not judged."""
+        """None when no game was evaluated. A game with a failed answer order is not evaluated."""
         return (self.correct + self.ties / 2) / self.n_games if self.n_games else None
 
     @property
@@ -109,7 +107,7 @@ class LLMJudgePairwiseDataset(PairwiseDataset[Preferences]):
         return experiment
 
     def outcome(self, experiment: Experiment, evaluator: BaseAnswerEvaluator, throughput: Throughput) -> Preferences:
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         n_games = correct = ties = 0
         usages = []
         points_by_grades: dict[tuple[int, int], list[float]] = {}
@@ -124,7 +122,7 @@ class LLMJudgePairwiseDataset(PairwiseDataset[Preferences]):
                 n_games += 1
                 if usage := game_usage(result):
                     usages.append(usage)
-                winner = {"A": game.agent_a_answer.agent, "B": game.agent_b_answer.agent}.get(result.answer.winner)
+                winner = result.winning_agent
                 is_correct = winner == (query.metadata or {})["better"]
                 ties += winner is None
                 correct += is_correct

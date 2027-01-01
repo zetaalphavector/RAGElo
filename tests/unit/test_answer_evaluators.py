@@ -24,7 +24,7 @@ from ragelo.types.answer_formats import (
     CriterionEvaluation,
     CriterionEvaluationPointwise,
     EvidenceRecallSchema,
-    EvidenceSnippetEvaluation,
+    NumberedSnippetEvaluation,
     PairwiseEvaluationAnswer,
     RubricAnswerFormat,
     RubricPointwiseAnswerFormat,
@@ -207,19 +207,30 @@ class TestAnswerEvaluator:
             assert isinstance(evaluation, AnswerEvaluatorResult)
             assert isinstance(evaluation.answer, answer_eval_format)
 
+    @pytest.mark.parametrize("text", ["Paris", ""])
+    def test_evaluate_an_answer_passed_as_text(self, llm_provider_mock, text):
+        evaluator = get_answer_evaluator(
+            "custom_prompt", llm_provider_mock, user_prompt="{{ query.query }} [{{ answer.text }}]"
+        )
+
+        result = evaluator.evaluate("What is the capital of France?", answer=text)
+
+        assert not result.failed
+        assert f"[{text}]" in llm_provider_mock.async_call_mocker.call_args.args[0].user_message
+
 
 class TestPairwiseAnswerEvaluator:
     def test_evaluate_single_game(
         self,
         llm_provider_mock,
-        experiment_with_conversations_and_reasonings,
+        experiment,
         pairwise_answer_eval_config,
     ):
         evaluator = PairwiseAnswerEvaluator.from_config(
             config=pairwise_answer_eval_config,
             llm_provider=llm_provider_mock,
         )
-        query = experiment_with_conversations_and_reasonings["0"]
+        query = experiment["0"]
         result = evaluator.evaluate(query, answer_a=query.answers["agent1"], answer_b=query.answers["agent2"])
         assert isinstance(result, PairwiseGameEvaluatorResult)
         assert isinstance(result.answer, PairwiseEvaluationAnswer)
@@ -244,15 +255,30 @@ class TestPairwiseAnswerEvaluator:
         assert agent_a_answer == query.answers["agent1"].text
         assert agent_b_answer == query.answers["agent2"].text
 
-    def test_evaluation_no_documents(self, llm_provider_mock, empty_experiment, pairwise_answer_eval_config):
-        evaluator = PairwiseAnswerEvaluator.from_config(
-            config=pairwise_answer_eval_config, llm_provider=llm_provider_mock
-        )
-        empty_experiment.add_query("empty_query", "0")
-        empty_experiment.add_agent_answer("answer_a", "agent1", "0")
-        empty_experiment.add_agent_answer("answer_b", "agent2", "0")
-        query = empty_experiment["0"]
-        _ = evaluator.evaluate(query, answer_a=query.answers["agent1"], answer_b=query.answers["agent2"])
+    @pytest.mark.parametrize("include_raw_documents", [True, False])
+    def test_missing_documents_are_reported_only_if_they_are_expected(
+        self, llm_provider_mock, caplog, include_raw_documents
+    ):
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock, include_raw_documents=include_raw_documents)
+        query = Query(qid=f"no_documents_{include_raw_documents}", query="What is the capital of Brazil?")
+        evaluator.evaluate(query, answer_a="Brasília", answer_b="Rio de Janeiro")
+        assert ("No relevant documents" in caplog.text) is include_raw_documents
+
+    def test_documents_that_the_judge_would_not_see_raise_an_error(self, llm_provider_mock):
+        sample = {"query": "Q", "answer_a": "A", "answer_b": "B", "retrieved_documents": ["Some text"]}
+        with pytest.raises(ValueError, match="include_raw_documents"):
+            get_answer_evaluator("pairwise", llm_provider_mock).evaluate(**sample)
+        llm_provider_mock.async_call_mocker.assert_not_called()
+
+        prompt = "{{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
+        for config in ({"include_raw_documents": True}, {"user_prompt": f"{prompt} {{{{ documents[0].text }}}}"}):
+            get_answer_evaluator("pairwise", llm_provider_mock, **config).evaluate(**sample)
+            assert "Some text" in llm_provider_mock.async_call_mocker.call_args.args[0].user_message
+
+    def test_the_default_custom_prompt_shows_the_documents(self, llm_provider_answer_mock):
+        evaluator = get_answer_evaluator("custom_prompt", llm_provider_answer_mock)
+        evaluator.evaluate("Q", answer="A", retrieved_documents=["Some text"])
+        assert "Some text" in llm_provider_answer_mock.async_call_mocker.call_args.args[0].user_message
 
 
 class TestCustomPromptEvaluator:
@@ -359,19 +385,6 @@ class TestDomainExpertEvaluator:
 class TestFilterDocuments:
     """Tests for _filter_documents operator precedence and unbound variable fixes."""
 
-    def test_documents_in_neither_prompt(self, llm_provider_mock, experiment, pairwise_answer_eval_config):
-        """When neither prompt contains {{ documents }}, _filter_documents should return []."""
-        pairwise_answer_eval_config.system_prompt = "System prompt"
-        pairwise_answer_eval_config.user_prompt = (
-            "Query: {{ query.query }} {{ game.agent_a_answer.text }} {{ game.agent_b_answer.text }}"
-        )
-        evaluator = PairwiseAnswerEvaluator.from_config(
-            config=pairwise_answer_eval_config, llm_provider=llm_provider_mock
-        )
-        query = experiment["0"]
-        docs = evaluator._filter_documents(query)
-        assert docs == []
-
 
 class TestBidirectionalPairwise:
     """Tests for bidirectional pairwise evaluation and winner reconciliation."""
@@ -401,12 +414,46 @@ class TestBidirectionalPairwise:
         )
         return LLMResponseType(raw_answer=answer.model_dump_json(), parsed_answer=answer)
 
+    def test_two_answers_passed_as_text_keep_their_order(self, llm_provider_mock):
+        llm_provider_mock.async_call_mocker = AsyncMock(
+            side_effect=[self._make_pairwise_response("A"), self._make_pairwise_response("B")]
+        )
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+
+        result = evaluator.evaluate("What is the capital of France?", answer_a="Paris", answer_b="Lyon")
+
+        assert (result.agent_a, result.agent_b, result.winner) == ("answer_a", "answer_b", "A")
+
+    @pytest.mark.parametrize(
+        ("winners", "expected"), [(("A", "B"), "alpha"), (("B", "A"), "zeta"), (("A", "A"), None)]
+    )
+    def test_the_winning_agent_does_not_depend_on_the_order_of_the_call(self, llm_provider_mock, winners, expected):
+        llm_provider_mock.async_call_mocker = AsyncMock(
+            side_effect=[self._make_pairwise_response(winner) for winner in winners]
+        )
+        zeta, alpha = (AgentAnswer(qid="q", agent=agent, text=agent) for agent in ("zeta", "alpha"))
+
+        result = get_answer_evaluator("pairwise", llm_provider_mock).evaluate("Q?", answer_a=zeta, answer_b=alpha)
+
+        first_prompt = llm_provider_mock.async_call_mocker.call_args_list[0].args[0].user_message
+        assert first_prompt.index("alpha") < first_prompt.index("zeta")
+        assert result.winning_agent == expected
+        assert result.strigify_answer().endswith(f"Winner: {expected or 'tie'}")
+
+    @pytest.mark.parametrize(
+        ("name", "answers", "missing"),
+        [("pairwise", {"answer": "Paris"}, "answer_a"), ("custom_prompt", {"answer_a": "Paris"}, "answer")],
+    )
+    def test_the_error_names_the_missing_argument(self, llm_provider_mock, name, answers, missing):
+        with pytest.raises(ValueError, match=f"`{missing}`"):
+            get_answer_evaluator(name, llm_provider_mock).evaluate("What is the capital of France?", **answers)
+
     @pytest.mark.parametrize("failing_order", [0, 1])
-    def test_a_game_with_a_failed_answer_order_is_not_stored_and_is_judged_again(
+    def test_a_game_with_a_failed_answer_order_failed_and_is_evaluated_again(
         self, failing_order, llm_provider_mock, experiment, pairwise_answer_eval_config
     ):
         """One answer order alone would decide the game without the position-bias control, and being
-        cached as judged it would never be repaired. A timeout has an empty message, which used to
+        cached as evaluated it would never be repaired. A timeout has an empty message, which used to
         make the failed order read as a success."""
         experiment.queries = {"0": experiment["0"]}
         evaluator = PairwiseAnswerEvaluator.from_config(
@@ -419,7 +466,7 @@ class TestBidirectionalPairwise:
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=first_run)
         evaluator.evaluate_experiment(experiment)
         game = next(iter(experiment["0"].pairwise_games.values()))
-        assert game.evaluations == {}
+        assert game.evaluations["pairwise"].failed
 
         llm_provider_mock.async_call_mocker = AsyncMock(side_effect=responses)
         evaluator.evaluate_experiment(experiment)
@@ -709,7 +756,7 @@ class TestRubricPairwiseEvaluator:
             force=True,
         )
         eval_response = self._make_evaluation_response(["A", "B", "A"])
-        # Reversed direction: an unbiased judge that judges the same content the same
+        # Reversed direction: an unbiased judge that evaluates the same content the same
         # way regardless of position will produce mirrored winners (A ↔ B) when the
         # agents are swapped. Without this, the bidirectional reconciliation would
         # correctly cancel out the verdicts as position-biased.
@@ -802,7 +849,7 @@ class TestRubricPairwiseEvaluator:
 
         query.add_agent_answer(answer_a, force=True)
         query.add_agent_answer(answer_b, force=True)
-        evaluator.prepare_query(query)
+        evaluator.rubric_generator.generate(query, evaluator._rubric_conversation_context(query))
 
         criteria_call = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         assert "[Conversation Context]" in criteria_call.user_message
@@ -1010,16 +1057,15 @@ class TestRubricArtifact:
         evaluator.evaluate_all_evaluables(query)
 
         assert [c.criterion_name for c in query.rubric] == ["accuracy", "completeness"]
-        judged = query.answers["agent1"].evaluations["rubric_pointwise"]
-        assert isinstance(judged.answer, RubricPointwiseAnswerFormat)
-        assert judged.answer.rubric_fingerprint == query.rubric_fingerprint
+        evaluation = query.answers["agent1"].evaluations["rubric_pointwise"]
+        assert isinstance(evaluation.answer, RubricPointwiseAnswerFormat)
         # One rubric generated for the query, then one judgement per answer.
         generation_prompt = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         for document in query.retrieved_docs.values():
             assert document.text in generation_prompt.user_message
         assert llm_provider_mock.async_call_mocker.call_count == 1 + len(query.answers)
 
-    def test_every_rubric_is_generated_before_any_judging_starts(self, llm_provider_mock, experiment):
+    def test_every_rubric_is_generated_before_any_evaluation_starts(self, llm_provider_mock, experiment):
         criteria = self._make_criteria()
         eval_schema = create_model(
             "EvaluationSchema",
@@ -1038,7 +1084,7 @@ class TestRubricArtifact:
             if response_schema is RubricSchema:
                 phases.append("generate")
                 return LLMResponseType(raw_answer="rubric", parsed_answer=RubricSchema(criteria=criteria))
-            phases.append("judge")
+            phases.append("evaluate")
             return LLMResponseType(
                 raw_answer="eval",
                 parsed_answer=eval_schema(
@@ -1057,44 +1103,18 @@ class TestRubricArtifact:
 
         n_queries = len(list(experiment))
         assert phases[:n_queries] == ["generate"] * n_queries
-        assert set(phases[n_queries:]) == {"judge"}
+        assert set(phases[n_queries:]) == {"evaluate"}
         assert all(q.rubric for q in experiment)
 
-    def test_judging_a_rubricless_query_directly_says_how_to_get_a_rubric(self, llm_provider_mock, experiment):
+    def test_evaluating_a_rubricless_query_directly_says_how_to_get_a_rubric(self, llm_provider_mock, experiment):
         evaluator = RubricPointwiseEvaluator.from_config(
             config=RubricPointwiseEvaluatorConfig(expert_in="AI", force=True),
             llm_provider=llm_provider_mock,
         )
         query = experiment["0"]
-        with pytest.raises(RuntimeError, match="prepare_query"):
+        with pytest.raises(RuntimeError, match="get_rubric_generator"):
             evaluator.evaluate(query, query.answers["agent1"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
-
-    def test_an_answer_judged_against_an_edited_rubric_is_re_evaluated(self, llm_provider_mock, experiment):
-        evaluator = RubricPointwiseEvaluator.from_config(
-            config=RubricPointwiseEvaluatorConfig(expert_in="AI"),
-            llm_provider=llm_provider_mock,
-        )
-        query = experiment["0"]
-        query.rubric = self._make_criteria()
-        answer = query.answers["agent1"]
-        query.add_evaluation(
-            answer,
-            AnswerEvaluatorResult(
-                qid=query.qid,
-                agent="agent1",
-                evaluator_name="rubric_pointwise",
-                answer=RubricPointwiseAnswerFormat(
-                    criteria=[],
-                    average_score=1.0,
-                    rubric_fingerprint=query.rubric_fingerprint,
-                ),
-            ),
-        )
-        assert answer not in [e for _, e in evaluator._get_tuples_to_evaluate(experiment)]
-
-        query.rubric = [*query.rubric, Criterion(criterion_name="clarity", short_question="Clear?")]
-        assert answer in [e for _, e in evaluator._get_tuples_to_evaluate(experiment)]
 
 
 class TestRubricPointwiseEvaluator:
@@ -1231,9 +1251,9 @@ class TestBuiltinCriteriaPointwise:
 
         recall_response = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=False, reasoning="not found"),
-                EvidenceSnippetEvaluation(snippet="snippet C", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=False, reasoning="not found"),
+                NumberedSnippetEvaluation(number=3, present=True, reasoning="found"),
             ]
         )
 
@@ -1387,14 +1407,14 @@ class TestBuiltinCriteriaPairwise:
 
         recall_a = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=True, reasoning="found"),
             ]
         )
         recall_b = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
-                EvidenceSnippetEvaluation(snippet="snippet B", present=False, reasoning="not found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=2, present=False, reasoning="not found"),
             ]
         )
 
@@ -1470,7 +1490,7 @@ class TestBuiltinCriteriaPairwise:
         )
         recall_response = EvidenceRecallSchema(
             evaluations=[
-                EvidenceSnippetEvaluation(snippet="snippet A", present=True, reasoning="found"),
+                NumberedSnippetEvaluation(number=1, present=True, reasoning="found"),
             ]
         )
 
@@ -1663,6 +1683,32 @@ class TestConversationSupportInPairwiseEvaluators:
         ]
         prefix = PairwiseAnswerEvaluator._get_conversation_prefix(conversation)
         assert prefix == conversation
+
+
+class TestGameOrder:
+    def test_a_game_in_reverse_order_is_evaluated_in_both_orders(self, llm_provider_mock):
+        best, other = (AgentAnswer(qid="0", agent=agent, text=f"Text of {agent}.") for agent in ("z", "a"))
+        game = PairwiseGame.model_construct(qid="0", agent_a_answer=best, agent_b_answer=other, evaluations={})
+        orders = []
+
+        async def prefer_best(prompt, schema):
+            best_is_first = prompt.user_message.index(best.text) < prompt.user_message.index(other.text)
+            orders.append(best_is_first)
+            analysis = dict.fromkeys(("answer_a_analysis", "answer_b_analysis", "comparison_reasoning"), "")
+            answer = PairwiseEvaluationAnswer(**analysis, winner="A" if best_is_first else "B")
+            return LLMResponseType(raw_answer="", parsed_answer=answer)
+
+        llm_provider_mock.async_call_mocker = AsyncMock(side_effect=prefer_best)
+        evaluator = get_answer_evaluator("pairwise", llm_provider_mock)
+
+        query = Query(qid="0", query="Which one?", pairwise_games={game.game_id: game})
+
+        evaluator.evaluate_all_evaluables(query)
+
+        result = query.pairwise_games[game.game_id].evaluations["pairwise"]
+
+        assert orders == [True, False]
+        assert (result.agent_a, result.agent_b, result.winner) == ("z", "a", "A")
 
 
 class TestPRFixVerification:

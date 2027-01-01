@@ -1,7 +1,6 @@
-from __future__ import annotations
-
 import contextlib
 import json
+import logging
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -48,12 +47,6 @@ from ragelo.utils import string_to_template
 
 def pytest_addoption(parser):
     parser.addoption(
-        "--runopenai",
-        action="store_true",
-        default=False,
-        help="run tests that requires an OpenAI API key",
-    )
-    parser.addoption(
         "--runanthropic",
         action="store_true",
         default=False,
@@ -68,11 +61,6 @@ def pytest_addoption(parser):
 
 
 def pytest_collection_modifyitems(config, items):
-    if not config.getoption("--runopenai"):
-        skip_openai = pytest.mark.skip(reason="need --runopenai option to run")
-        for item in items:
-            if "requires_openai" in item.keywords:
-                item.add_marker(skip_openai)
     if not config.getoption("--runanthropic"):
         skip_anthropic = pytest.mark.skip(reason="need --runanthropic option to run")
         for item in items:
@@ -125,9 +113,9 @@ def answer_model_factory(input: LLMInputPrompt, response_schema, **kwargs):
         )
     if isinstance(response_schema, type) and response_schema.__name__.startswith("RDNAM"):
         fields = response_schema.model_fields
-        judged = fields["annotator_1"].annotation.model_fields if "annotator_1" in fields else fields
-        judgment = {"reasoning": "Doc judged", "score": 1, "intent_match": 2, "trustworthiness": 2}
-        judgment = {name: judgment[name] for name in judged}
+        names = fields["annotator_1"].annotation.model_fields if "annotator_1" in fields else fields
+        judgment = {"reasoning": "Doc evaluated", "score": 1, "intent_match": 2, "trustworthiness": 2}
+        judgment = {name: judgment[name] for name in names}
         raw_answer = json.dumps({name: judgment for name in fields} if "annotator_1" in fields else judgment)
         return LLMResponseType(raw_answer=raw_answer, parsed_answer=response_schema.model_validate_json(raw_answer))
     if isinstance(response_schema, type) and issubclass(response_schema, PairwiseEvaluationAnswer):
@@ -179,6 +167,15 @@ class MockLLMProvider(BaseLLMProvider):
             # Still record the call (without relying on its return value)
             await self.async_call_mocker(input, response_schema)
             return answer_model_factory(input, response_schema)
+
+
+@pytest.fixture(autouse=True)
+def restore_logger():
+    ragelo_logger = logging.getLogger("ragelo")
+    level, handlers = ragelo_logger.level, ragelo_logger.handlers
+    yield
+    ragelo_logger.setLevel(level)
+    ragelo_logger.handlers = handlers
 
 
 @pytest.fixture
@@ -696,7 +693,6 @@ def base_answer_eval_config(base_eval_config, answer_eval_format):
 @pytest.fixture
 def pairwise_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(exclude_unset=True, exclude={"llm_response_schema"})
-    base_config["pairwise"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.PAIRWISE
     base_config["user_prompt"] = """
         Query: {{ query.query }}
@@ -715,7 +711,6 @@ def chat_pairwise_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(
         exclude_unset=True, exclude={"user_prompt", "system_prompt", "llm_response_schema"}
     )
-    base_config["pairwise"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.CHAT_PAIRWISE
 
     return PairwiseEvaluatorConfig(**base_config)
@@ -726,7 +721,6 @@ def domain_expert_answer_eval_config(base_answer_eval_config):
     base_config = base_answer_eval_config.model_dump(
         exclude_unset=True, exclude={"user_prompt", "system_prompt", "llm_response_schema"}
     )
-    base_config["pairwise"] = True
     base_config["expert_in"] = "Computer Science"
     base_config["include_raw_documents"] = True
     base_config["evaluator_name"] = AnswerEvaluatorTypes.DOMAIN_EXPERT

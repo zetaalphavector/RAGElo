@@ -1,5 +1,3 @@
-"""Evaluator with a domain expert persona"""
-
 from ragelo.evaluators.retrieval_evaluators import BaseRetrievalEvaluator, RetrievalEvaluatorFactory
 from ragelo.types.configurations import DomainExpertEvaluatorConfig
 from ragelo.types.evaluables import Document
@@ -11,6 +9,10 @@ from ragelo.utils import string_to_template
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.DOMAIN_EXPERT)
 class DomainExpertEvaluator(BaseRetrievalEvaluator[DomainExpertEvaluatorConfig]):
+    """Scores how relevant a document is to the query. The judge acts as an expert in the field that you set in
+    `expert_in`.
+    """
+
     config: DomainExpertEvaluatorConfig
     relevance_grades = (
         "the document is not relevant to the query",

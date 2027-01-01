@@ -2,17 +2,11 @@ import json
 import os
 import shutil
 from collections.abc import Mapping
+from functools import partial
 
 import pytest
 
-from ragelo import (
-    Experiment,
-    RetrievedDocument,
-    get_agent_ranker,
-    get_answer_evaluator,
-    get_llm_provider,
-    get_retrieval_evaluator,
-)
+from ragelo import Experiment, RetrievedDocument
 from ragelo.measures import UNADDRESSED_DOC_PREFIX
 from ragelo.types.answer_formats import (
     Criterion,
@@ -167,6 +161,29 @@ class TestExperiment:
         assert "agent1" in empty_experiment[qid].retrieved_docs["doc1"].retrieved_by
         assert "agent2" in empty_experiment[qid].retrieved_docs["doc1"].retrieved_by
 
+    def test_force_replaces_a_retrieved_document(self, empty_experiment):
+        qid = empty_experiment.add_query("Test query", query_id="test1")
+        old = {"query_id": qid, "doc_id": "doc1", "agent": "agent1", "score": 1.0}
+        empty_experiment.add_retrieved_doc("Old text", **old)
+        evaluation = RetrievalEvaluatorResult(
+            qid=qid, did="doc1", evaluator_name="reasoner", answer=RetrievalEvaluationAnswer(reasoning="", score=1)
+        )
+        empty_experiment.add_evaluation(
+            (empty_experiment[qid], empty_experiment[qid].retrieved_docs["doc1"]), evaluation
+        )
+
+        new = {**old, "agent": "agent2", "score": 0.5}
+        empty_experiment.add_retrieved_doc("New text", **new)
+        assert empty_experiment[qid].retrieved_docs["doc1"].text == "Old text"
+        empty_experiment.add_retrieved_doc("Old text", **new, force=True)
+        assert empty_experiment[qid].retrieved_docs["doc1"].evaluations == {"reasoner": evaluation}
+
+        empty_experiment.add_retrieved_doc("New text", **new, force=True)
+        document = empty_experiment[qid].retrieved_docs["doc1"]
+        assert document.text == "New text"
+        assert document.evaluations == {}
+        assert document.retrieved_by == {"agent1": 1.0, "agent2": 0.5}
+
     def test_add_retrieved_docs_saves_once(self, empty_experiment, mocker):
         qid = empty_experiment.add_query("Test query", query_id="test1")
         docs = [Document(qid=qid, did=f"doc{idx}", text=f"Test document {idx}") for idx in range(5)]
@@ -177,6 +194,12 @@ class TestExperiment:
 
         assert save_spy.call_count == 1
         assert len(empty_experiment[qid].retrieved_docs) == 5
+
+    def test_queries_from_a_csv_are_there_after_a_reload(self, tmp_path):
+        config = {"experiment_name": "e", "save_path": str(tmp_path / "e.json")}
+        Experiment(**config).add_queries_from_csv("tests/data/queries.csv")
+
+        assert set(Experiment(**config).keys()) == {"0", "1"}
 
     def test_add_agent_answers_from_csv_saves_once(self, empty_experiment, mocker, tmp_path):
         qid = empty_experiment.add_query("Test query", query_id="test1")
@@ -352,7 +375,7 @@ class TestExperiment:
                 qid="0",
                 did=did,
                 evaluator_name=evaluator_name,
-                answer=RetrievalEvaluationAnswer(reasoning="judged", score=score),
+                answer=RetrievalEvaluationAnswer(reasoning="evaluated", score=score),
             ),
         )
 
@@ -377,9 +400,9 @@ class TestExperiment:
         }
 
     def test_get_qrels_skips_documents_it_cannot_score(self, experiment, caplog):
-        """Half-evaluated experiments must still yield qrels for what was judged.
+        """Half-evaluated experiments must still yield qrels for what was evaluated.
 
-        Turning this into an exception would make it impossible to score a run while judging is
+        Turning this into an exception would make it impossible to score a run while evaluation is
         still in progress.
         """
         self._score_document(experiment, "0", 2, "reasoner")
@@ -388,12 +411,12 @@ class TestExperiment:
 
         assert qrels["0"] == {"0": 2}
         assert qrels["1"] == {}
-        assert "does not have an evaluation" in caplog.text
+        assert "2 of 2 documents do not have a current score from reasoner" in caplog.text
 
     def test_get_qrels_zeroes_scores_below_the_threshold(self, experiment):
         """Below-threshold documents stay in the qrels with relevance 0 rather than being dropped.
 
-        Dropping them instead would leave them unjudged, which changes `Judged@k` while leaving
+        Dropping them instead would leave them unevaluated, which changes `Judged@k` while leaving
         `nDCG@k` untouched.
         """
         self._score_document(experiment, "0", 2.0, "reasoner")
@@ -414,7 +437,7 @@ class TestExperiment:
         experiment.save()
         good = save_path.read_text()
 
-        mocker.patch("json.dump", side_effect=OSError("disk full"))
+        mocker.patch("pathlib.Path.replace", side_effect=OSError("disk full"))
         with pytest.raises(OSError):
             experiment.save()
 
@@ -442,7 +465,7 @@ class TestExperiment:
         """The rubric and the criteria a document addresses must both survive a save/load cycle.
 
         Recomputing coverage at a different depth reads the addressed criteria back from disk, so
-        losing them to the base answer type would force re-judging the whole experiment.
+        losing them to the base answer type would force re-evaluating the whole experiment.
         """
         save_path = tmp_path / "exp.json"
         base_experiment_config["save_on_disk"] = True
@@ -493,7 +516,7 @@ class TestExperiment:
                     did=did,
                     evaluator_name="rubric_coverage",
                     answer=RubricCoverageAnswerFormat(
-                        reasoning="judged", criteria_addressed=criteria, score=len(criteria)
+                        reasoning="evaluated", criteria_addressed=criteria, score=len(criteria)
                     ),
                 ),
             )
@@ -525,7 +548,9 @@ class TestExperiment:
                 qid="0",
                 did="0",
                 evaluator_name="rubric_coverage",
-                answer=RubricCoverageAnswerFormat(reasoning="judged", criteria_addressed=["names_capital"], score=1),
+                answer=RubricCoverageAnswerFormat(
+                    reasoning="evaluated", criteria_addressed=["names_capital"], score=1
+                ),
             ),
         )
 
@@ -553,12 +578,28 @@ class TestExperiment:
                 qid="0",
                 did="0",
                 evaluator_name="rubric_coverage",
-                answer=RubricCoverageAnswerFormat(reasoning="judged", criteria_addressed=[], score=0),
+                answer=RubricCoverageAnswerFormat(reasoning="evaluated", criteria_addressed=[], score=0),
             ),
         )
 
         results = experiment.evaluate_retrieval(metrics=["StRecall@10"], relevance_threshold=0)
         assert results["agent1"]["StRecall@10"] == 0.0
+
+    @pytest.mark.parametrize("metric", ["P@10", "StRecall@10"])
+    @pytest.mark.parametrize("name", ["reasonr", "RDNAM", None])
+    def test_metrics_without_scores_are_an_error(self, experiment, metric, name):
+        pytest.importorskip("pyndeval")
+        query = experiment["0"]
+        query.rubric = [Criterion(criterion_name="names_capital", short_question="Names the capital?")]
+        for agent in ("agent1", "agent2"):
+            query.retrieved_docs["0"].add_retrieved_by(agent)
+        if name:
+            self._score_document(experiment, "0", 2, "reasoner")
+
+        for calculate in (experiment.evaluate_retrieval, partial(experiment.compare_retrieval, "agent1", "agent2")):
+            with pytest.raises(ValueError, match=name or "a retrieval evaluator") as error:
+                calculate(metrics=[metric], retrieval_evaluator_name=name)
+            assert ("such scores: reasoner" in str(error.value)) == (name is not None and metric == "P@10")
 
     def test_add_retrieval_evaluation(self, experiment, retrieval_evaluation, caplog):
         """Test adding retrieval evaluation"""
@@ -763,34 +804,6 @@ class TestExperiment:
                 if "answer" in result:
                     assert isinstance(result["answer"], dict), "Answer should be serialized as dict"
 
-    def test_clear_evaluations(
-        self,
-        experiment,
-        retrieval_evaluation,
-        answer_evaluation,
-        pairwise_answer_evaluation,
-        elo_tournament_result,
-    ):
-        """Test clearing all evaluations"""
-        # Add evaluations
-        query = experiment["0"]
-        doc = query.retrieved_docs["0"]
-        answer = query.answers["agent1"]
-        game = query.add_pairwise_game("agent1", "agent2")
-
-        experiment.add_evaluation((query, doc), retrieval_evaluation, should_save=False)
-        experiment.add_evaluation((query, answer), answer_evaluation, should_save=False)
-        experiment.add_evaluation((query, game), pairwise_answer_evaluation, should_save=False)
-        experiment.add_evaluation(None, elo_tournament_result, should_save=False)
-
-        # Clear evaluations
-        experiment._Experiment__clear_all_evaluations()
-
-        # Verify evaluations were cleared
-        assert len(query.retrieved_docs["0"].evaluations) == 0
-        assert len(query.answers["agent1"].evaluations) == 0
-        assert len(experiment.elo_tournaments) == 0
-
     def test_get_runs(self, tmp_path, experiment_with_retrieval_scores):
         """Test getting retrieval runs"""
         runs = experiment_with_retrieval_scores.get_runs()
@@ -805,142 +818,72 @@ class TestExperiment:
 
         shutil.rmtree(output_dir)  # Cleanup
 
-    def test_add_documents_from_csv_reads_the_default_id_columns(self, empty_experiment):
-        """Called directly the id columns default to `qid` and `did`; the constructor infers them instead."""
-        empty_experiment.add_queries_from_csv("tests/data/queries.csv")
-        empty_experiment.add_documents_from_csv("tests/data/documents.csv")
+    @pytest.mark.parametrize("header", ["qid,did,document", "query_id,document_id,document"])
+    def test_add_documents_from_csv_finds_the_id_columns(self, empty_experiment, tmp_path, header):
+        empty_experiment.add_query("A?", "0")
+        path = tmp_path / "documents.csv"
+        path.write_text(f"{header}\n0,d,Text\n")
 
-        assert len(empty_experiment["0"].retrieved_docs) == 2
-        assert len(empty_experiment["1"].retrieved_docs) == 2
+        empty_experiment.add_documents_from_csv(str(path))
 
-    @pytest.mark.requires_openai
-    def test_readme_example(self):
-        """Test the README example"""
-        if os.path.exists("ragelo_cache/A_really_cool_RAGElo_experiment.json"):
-            os.remove("ragelo_cache/A_really_cool_RAGElo_experiment.json")
-        if os.path.exists("ragelo_cache/A_really_cool_RAGElo_experiment_results.jsonl"):
-            os.remove("ragelo_cache/A_really_cool_RAGElo_experiment_results.jsonl")
+        assert empty_experiment["0"].retrieved_docs["d"].text == "Text"
 
-        experiment = Experiment(experiment_name="A_really_cool_RAGElo_experiment")
-        # Add two user queries. Alternatively, we can load them from a csv file with .add_queries_from_csv()
-        experiment.add_query("What is the capital of Brazil?", query_id="q0")
-        experiment.add_query("What is the capital of France?", query_id="q1")
+    @pytest.mark.parametrize(
+        ("text", "options", "expected"),
+        [
+            ("qid,query\n0 , A?\n", {}, {"0": "A?"}),
+            ("\ufeffqid,query\n0,A?\n", {}, {"0": "A?"}),
+            ("query\nA?\nB?\n", {}, {"query_0": "A?", "query_1": "B?"}),
+            ("my_id,qid,query\n7,0,A?\n", {"query_id_col": "my_id"}, {"7": "A?"}),
+        ],
+        ids=["qid", "file from Excel", "without ids", "own id column"],
+    )
+    def test_add_queries_from_csv_reads_the_ids(self, empty_experiment, tmp_path, text, options, expected):
+        path = tmp_path / "queries.csv"
+        path.write_text(text, encoding="utf-8")
 
-        # Add four documents retrieved for these queries.
-        # Alternatively, we can load them from a csv file with .add_documents_from_csv()
-        experiment.add_retrieved_doc("Brasília is the capital of Brazil", query_id="q0", doc_id="d0")
-        experiment.add_retrieved_doc(
-            "Rio de Janeiro used to be the capital of Brazil.",
-            query_id="q0",
-            doc_id="d1",
-        )
-        experiment.add_retrieved_doc("Paris is the capital of France.", query_id="q1", doc_id="d2")
-        experiment.add_retrieved_doc("Lyon is the second largest city in France.", query_id="q1", doc_id="d3")
+        empty_experiment.add_queries_from_csv(str(path), **options)
 
-        # Add the answers generated by agents
-        experiment.add_agent_answer(
-            "Brasília is the capital of Brazil, according to [0].",
-            agent="agent1",
-            query_id="q0",
-        )
-        experiment.add_agent_answer(
-            "According to [1], Rio de Janeiro used to be the capital of Brazil, until the 60s.",
-            agent="agent2",
-            query_id="q0",
-        )
-        experiment.add_agent_answer(
-            "Paris is the capital of France, according to [2].",
-            agent="agent1",
-            query_id="q1",
-        )
-        experiment.add_agent_answer(
-            "According to [3], Lyon is the second largest city in France. Meanwhile, Paris is its capital [2].",
-            agent="agent2",
-            query_id="q1",
-        )
+        assert {query.qid: query.query for query in empty_experiment} == expected
 
-        llm_provider = get_llm_provider("openai", model="gpt-4.1-nano")
+    def test_documents_with_a_doc_id_column_are_read(self, empty_experiment, tmp_path):
+        path = tmp_path / "documents.csv"
+        path.write_text("qid,doc_id,document\n0,d1,Text\n")
+        empty_experiment.add_query("A?", "0")
 
-        retrieval_evaluator = get_retrieval_evaluator("reasoner", llm_provider=llm_provider, rich_print=True)
-        answer_evaluator = get_answer_evaluator("pairwise", llm_provider=llm_provider, rich_print=True)
+        empty_experiment.add_documents_from_csv(str(path))
 
-        elo_ranker = get_agent_ranker("elo", show_results=True)
+        assert list(empty_experiment["0"].retrieved_docs) == ["d1"]
 
-        # Evaluate the retrieval results.
-        retrieval_evaluator.evaluate_experiment(experiment)
+    @pytest.mark.parametrize(
+        ("method", "header", "options", "missing"),
+        [
+            ("add_queries_from_csv", "qid,question", {}, "query"),
+            ("add_queries_from_csv", "qid,query", {"query_id_col": "my_id"}, "my_id"),
+            ("add_documents_from_csv", "qid,document", {}, "did"),
+            ("add_agent_answers_from_csv", "qid,answer", {}, "agent"),
+        ],
+    )
+    def test_a_missing_column_is_named_in_the_error(
+        self, empty_experiment, tmp_path, method, header, options, missing
+    ):
+        path = tmp_path / "file.csv"
+        path.write_text(f"{header}\n0,A\n")
 
-        # With the retrieved documents evaluated, evaluate the quality of the answers. using the pairwise evaluator
-        answer_evaluator.evaluate_experiment(experiment)
-        result = elo_ranker.run(experiment)
+        with pytest.raises(ValueError, match=rf"\b{missing}\b.*{header.replace(',', ', ')}"):
+            getattr(empty_experiment, method)(str(path), **options)
 
-        # Verify the Elo tournament produced valid results for both agents
-        assert "agent1" in result.scores
-        assert "agent2" in result.scores
-        assert result.total_games > 0
-        assert result.total_tournaments > 0
+    def test_answers_without_query_ids_are_matched_by_the_query(self, empty_experiment, tmp_path):
+        for agent in ("agent_a", "agent_b"):
+            (tmp_path / f"{agent}.csv").write_text('query,answer\nA?,"One\n\nTwo"\n')
 
-        assert os.path.exists("ragelo_cache/A_really_cool_RAGElo_experiment.json")
-        assert os.path.exists("ragelo_cache/A_really_cool_RAGElo_experiment_results.jsonl")
-        os.remove("ragelo_cache/A_really_cool_RAGElo_experiment.json")
-        os.remove("ragelo_cache/A_really_cool_RAGElo_experiment_results.jsonl")
+        empty_experiment.add_answers_from_multiple_csv([str(path) for path in sorted(tmp_path.glob("agent_*.csv"))])
 
-    @pytest.mark.requires_openai
-    def test_readme_retrieval_comparison_example(self):
-        """Test the README retrieval comparison example"""
-        pytest.importorskip("ir_measures")
-        for leftover in (
-            "ragelo_cache/keyword_vs_hybrid.json",
-            "ragelo_cache/keyword_vs_hybrid_results.jsonl",
-        ):
-            if os.path.exists(leftover):
-                os.remove(leftover)
-
-        corpus = {
-            "keyword": [
-                RetrievedDocument(did="d0", text="Brasília is the capital of Brazil", score=12.3),
-                RetrievedDocument(did="d1", text="Rio de Janeiro used to be the capital of Brazil.", score=8.1),
-            ],
-            "hybrid": [
-                RetrievedDocument(did="d0", text="Brasília is the capital of Brazil", score=0.93),
-                RetrievedDocument(did="d2", text="Lyon is the second largest city in France.", score=0.88),
-            ],
+        [query] = empty_experiment
+        assert {agent: answer.text for agent, answer in query.answers.items()} == {
+            "agent_a": "One\n\nTwo",
+            "agent_b": "One\n\nTwo",
         }
-
-        class SearchClient:  # anything with this method satisfies ragelo.Retriever
-            def __init__(self, endpoint: str):
-                self.endpoint = endpoint
-
-            async def retrieve(self, query, top_k):
-                return corpus[self.endpoint][:top_k]
-
-        experiment = Experiment(experiment_name="keyword_vs_hybrid")
-        experiment.add_query("What is the capital of Brazil?", query_id="q0")
-
-        experiment.run_retrievers(
-            {"keyword": SearchClient("keyword"), "hybrid": SearchClient("hybrid")},
-            top_k=50,
-            n_threads=8,
-        )
-
-        assert experiment["q0"].retrieval_systems == {"keyword", "hybrid"}
-        assert experiment["q0"].retrieved_docs["d0"].retrieved_by == {"keyword": 12.3, "hybrid": 0.93}
-
-        llm_provider = get_llm_provider("openai", model="gpt-4.1-nano")
-        evaluator = get_retrieval_evaluator("reasoner", llm_provider=llm_provider)
-        evaluator.evaluate_experiment(experiment)
-
-        result = experiment.compare_retrieval("keyword", "hybrid", metrics=["nDCG@10", "R@50"])
-
-        assert set(result.metrics) == {"nDCG@10", "R@50"}
-        for comparison in result.metrics.values():
-            assert set(comparison.per_query_delta) == {"q0"}
-            assert comparison.wins + comparison.ties + comparison.losses == 1
-            assert 0.0 <= comparison.p_value <= 1.0
-
-        assert os.path.exists("ragelo_cache/keyword_vs_hybrid.json")
-        assert os.path.exists("ragelo_cache/keyword_vs_hybrid_results.jsonl")
-        os.remove("ragelo_cache/keyword_vs_hybrid.json")
-        os.remove("ragelo_cache/keyword_vs_hybrid_results.jsonl")
 
     def test_run_retrievers_pools_ranked_documents(self, empty_experiment):
         empty_experiment.add_query(Query(qid="q0", query="What is the capital of Brazil?"))
@@ -981,7 +924,7 @@ class TestExperiment:
         empty_experiment.add_retrieved_doc(Document(qid="q0", did="d0", text="Brasilia."), agent="keyword", score=1.0)
         knn = FakeRetriever({"q0": [RetrievedDocument(did="d0", text="Rio.")]})
 
-        with pytest.raises(ValueError, match="namespace"):
+        with pytest.raises(RuntimeError, match="NamespacedRetriever"):
             empty_experiment.run_retrievers({"knn": knn}, top_k=10)
 
     def test_run_retrievers_keeps_successes_when_a_fetch_fails(self, empty_experiment):
@@ -1000,8 +943,9 @@ class TestExperiment:
             }
         )
 
-        with pytest.raises(RuntimeError, match="1 of 4 retrieve calls failed"):
+        with pytest.raises(RuntimeError, match="1 of 4 retrieve calls failed") as caught:
             empty_experiment.run_retrievers({"keyword": keyword, "knn": knn}, top_k=10)
+        assert caught.value.__cause__ is not None
 
         assert empty_experiment["q0"].retrieval_systems == {"keyword"}
         assert empty_experiment["q1"].retrieval_systems == {"keyword", "knn"}
@@ -1033,7 +977,7 @@ class TestExperiment:
                         qid=qid,
                         did=did,
                         evaluator_name="reasoner",
-                        answer=RetrievalEvaluationAnswer(reasoning="judged", score=score),
+                        answer=RetrievalEvaluationAnswer(reasoning="evaluated", score=score),
                     ),
                 )
 
@@ -1066,7 +1010,7 @@ class TestExperiment:
                     did=did,
                     evaluator_name="rubric_coverage",
                     answer=RubricCoverageAnswerFormat(
-                        reasoning="judged", criteria_addressed=criteria, score=len(criteria)
+                        reasoning="evaluated", criteria_addressed=criteria, score=len(criteria)
                     ),
                 ),
             )
@@ -1108,6 +1052,13 @@ class TestExperimentSerialization:
         )
 
         assert isinstance(reloaded.answer, expected)
+
+    def test_reloads_a_relevance_score_saved_before_the_discriminator_existed(self):
+        reloaded = RetrievalEvaluatorResult.model_validate(
+            {"qid": "0", "did": "0", "evaluator_name": "reasoner", "answer": {"reasoning": "r", "score": 2}}
+        )
+
+        assert isinstance(reloaded.answer, RetrievalEvaluationAnswer)
 
     def test_round_trip_rubric_pointwise_evaluation(self):
         """A rubric answer must not reload as the base AnswerEvaluationAnswer.

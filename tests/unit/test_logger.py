@@ -1,46 +1,44 @@
 import logging
+import subprocess
+import sys
 
+import pytest
 from rich.logging import RichHandler
 
 from ragelo.logger import configure_logging
 
+ADD_TWO_TEXTS = """
+from ragelo import Experiment
 
-class TestConfigureLogging:
-    def setup_method(self):
-        """Reset the ragelo logger state before each test."""
-        lib_logger = logging.getLogger("ragelo")
-        lib_logger.handlers = [logging.NullHandler()]
-        lib_logger.setLevel(logging.WARNING)
+experiment = Experiment("logs", save_on_disk=False)
+experiment.add_query("What is the capital of Brazil?", query_id="q0")
+for text in ("Brasília", {second!r}):
+    experiment.add_agent_answer(text, agent="agent1", query_id="q0")
+    experiment.add_retrieved_doc(text, query_id="q0", doc_id="doc1")
+"""
 
-    def test_sets_level(self):
-        configure_logging(level="DEBUG", rich=False)
-        assert logging.getLogger("ragelo").level == logging.DEBUG
 
-    def test_rich_handler_by_default(self):
-        configure_logging(level="INFO")
-        lib_logger = logging.getLogger("ragelo")
-        non_null = [h for h in lib_logger.handlers if not isinstance(h, logging.NullHandler)]
-        assert len(non_null) == 1
-        assert isinstance(non_null[0], RichHandler)
+@pytest.fixture
+def lib_logger():
+    logger = logging.getLogger("ragelo")
+    handlers, level = logger.handlers, logger.level
+    logger.handlers = []
+    yield logger
+    logger.handlers = handlers
+    logger.setLevel(level)
 
-    def test_stream_handler_when_rich_false(self):
-        configure_logging(level="INFO", rich=False)
-        lib_logger = logging.getLogger("ragelo")
-        non_null = [h for h in lib_logger.handlers if not isinstance(h, logging.NullHandler)]
-        assert len(non_null) == 1
-        assert isinstance(non_null[0], logging.StreamHandler)
-        assert not isinstance(non_null[0], RichHandler)
 
-    def test_idempotent(self):
-        configure_logging(level="INFO", rich=False)
-        configure_logging(level="DEBUG", rich=False)
-        lib_logger = logging.getLogger("ragelo")
-        non_null = [h for h in lib_logger.handlers if not isinstance(h, logging.NullHandler)]
-        assert len(non_null) == 1
-        assert lib_logger.level == logging.DEBUG
+def test_the_last_configuration_is_used(lib_logger):
+    configure_logging(level="INFO")
+    assert [type(handler) for handler in lib_logger.handlers] == [RichHandler]
 
-    def test_null_handler_preserved(self):
-        configure_logging(level="INFO", rich=False)
-        lib_logger = logging.getLogger("ragelo")
-        null_handlers = [h for h in lib_logger.handlers if isinstance(h, logging.NullHandler)]
-        assert len(null_handlers) == 1
+    configure_logging(level="DEBUG", rich=False)
+    assert [type(handler) for handler in lib_logger.handlers] == [logging.StreamHandler]
+    assert lib_logger.level == logging.DEBUG
+
+
+@pytest.mark.parametrize("second, is_warned", [("Rio de Janeiro", True), ("Brasília", False)])
+def test_an_ignored_text_is_reported_without_configuration(second, is_warned):
+    script = ADD_TWO_TEXTS.format(second=second)
+    run = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=True)
+    assert ("agent1" in run.stderr, "doc1" in run.stderr) == (is_warned, is_warned)

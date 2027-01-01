@@ -1,12 +1,10 @@
-"""Resolution and classification of `ir_measures` measures.
+"""Functions for the metrics of `ir_measures`.
 
-`ir_measures` is an optional dependency (`pip install 'ragelo[eval]'`), so it is imported behind
-a flag here and every helper raises a helpful ImportError when it is missing.
+`ir_measures` is optional. Without it, the functions raise an ImportError that says how to install it.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -34,12 +32,11 @@ _IMPORT_ERROR = (
 
 
 def parse_measure(metric: str | Measure) -> Measure:
-    """Resolve a measure from a `NAME`, `NAME@CUTOFF` or `NAME(param=value,...)@CUTOFF` string.
+    """Returns the metric with a name, such as `nDCG@10`.
 
-    `ir_measures.parse_measure` evaluates the parameter list through `ast.Num`, which was removed
-    in Python 3.14, so every metric string fails there. Resolving against the registry directly
-    keeps measure strings working on every supported interpreter. Measure objects pass through, so
-    callers can build them with `ir_measures.nDCG @ 10` and skip parsing entirely.
+    Other examples are `P` and `P(rel=2)@10`. A metric object is returned as it is.
+
+    `ir_measures.parse_measure` does not work in Python 3.14, because it uses `ast.Num`.
     """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
@@ -75,6 +72,8 @@ def _parse_params(params: str) -> dict[str, Any]:
 
 def _parse_value(value: str) -> Any:
     value = value.strip().strip("'\"")
+    if value in ("True", "False"):
+        return value == "True"
     for cast in (int, float):
         try:
             return cast(value)
@@ -84,10 +83,9 @@ def _parse_value(value: str) -> Any:
 
 
 def make_qrel(query_id: str, doc_id: str, relevance: int, subtopic: str | None = None) -> Qrel:
-    """Build one qrel row, optionally scoped to a subtopic.
+    """Returns one row of the qrels.
 
-    `ir_measures` carries the subtopic id in the `iteration` field, which is the only qrels shape
-    that coverage measures can read.
+    `ir_measures` reads the subtopic from the field `iteration`.
     """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
@@ -99,21 +97,42 @@ def make_qrel(query_id: str, doc_id: str, relevance: int, subtopic: str | None =
 def make_run(run: dict[str, dict[str, float]]) -> list[ScoredDoc]:
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
-    return [ir_measures.ScoredDoc(qid, did, score) for qid, docs in run.items() for did, score in docs.items()]
+    return [
+        ir_measures.ScoredDoc(qid, did, -rank)
+        for qid, docs in run.items()
+        for rank, did in enumerate(sorted(docs, key=lambda did: docs[did], reverse=True))
+    ]
 
 
 def calc_per_query(
     measures: list[Measure],
     qrels: dict[str, dict[str, float]] | list[Qrel],
-    run: dict[str, dict[str, float]] | list[ScoredDoc],
+    run: dict[str, dict[str, float]],
 ) -> dict[str, dict[str, float]]:
-    """Per-query scores as `{metric: {query_id: value}}`, covering only the queries in the run."""
+    """Returns the score of each query in the qrels, by measure.
+
+    A query without documents in the run counts as 0.
+    """
     if not _IR_MEASURES_AVAILABLE:
         raise ImportError(_IMPORT_ERROR)
-    scores: dict[str, dict[str, float]] = defaultdict(dict)
-    for metric in ir_measures.iter_calc(measures, qrels, run):
-        scores[str(metric.measure)][metric.query_id] = metric.value
-    return dict(scores)
+    if isinstance(qrels, dict):
+        qrels = [make_qrel(qid, did, int(label)) for qid, labels in qrels.items() for did, label in labels.items()]
+    # The program that calculates ERR needs query ids that are numbers, and document ids without spaces.
+    rows = make_run(run)
+    qids = sorted({qrel.query_id for qrel in qrels})
+    query_numbers = {qid: str(number) for number, qid in enumerate(qids)}
+    dids = dict.fromkeys([qrel.doc_id for qrel in qrels] + [row.doc_id for row in rows])
+    document_numbers = {did: str(number) for number, did in enumerate(dids)}
+
+    def replace_ids(row: Any) -> Any:
+        return row._replace(query_id=query_numbers[row.query_id], doc_id=document_numbers[row.doc_id])
+
+    scores = {str(measure): dict.fromkeys(qids, 0.0) for measure in measures}
+    judged = [replace_ids(qrel) for qrel in qrels]
+    retrieved = [replace_ids(row) for row in rows if row.query_id in query_numbers]
+    for metric in ir_measures.iter_calc(measures, judged, retrieved):
+        scores[str(metric.measure)][qids[int(metric.query_id)]] = metric.value
+    return scores
 
 
 def paired_permutation_pvalue(deltas: Sequence[float], n_permutations: int = 10_000, seed: int = 42) -> float:
@@ -124,13 +143,12 @@ def paired_permutation_pvalue(deltas: Sequence[float], n_permutations: int = 10_
     observed = abs(values.mean())
     signs = np.random.default_rng(seed).choice((-1.0, 1.0), size=(n_permutations, values.size))
     permuted = np.abs((signs * values).mean(axis=1))
-    return float((1 + (permuted >= observed).sum()) / (n_permutations + 1))
+    return float((1 + (permuted >= observed - 1e-9).sum()) / (n_permutations + 1))
 
 
 def is_coverage_measure(measure: Measure) -> bool:
-    """Whether a measure scores information coverage over subtopics rather than document relevance.
+    """Returns whether a metric measures coverage.
 
-    Coverage measures (`alpha_nDCG`, `StRecall`, `NRBP`, ...) reward a ranking that collectively
-    addresses every subtopic of a query, so they read subtopic qrels rather than flat ones.
+    These metrics, such as `StRecall`, need the criteria covered by each document, not only its relevance.
     """
     return type(measure).__module__ == DIVERSITY_MODULE

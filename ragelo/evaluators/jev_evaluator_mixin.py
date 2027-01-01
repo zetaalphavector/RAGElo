@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from pydantic import BaseModel
 
 from ragelo.llm_providers.base_llm_provider import BaseLLMProvider
@@ -29,9 +27,11 @@ class JevEvaluatorMixin:
             )
 
     def _batch_key(self, query: Query) -> str:
-        """What is judged for one query shares its requests. Two experiments reuse query ids, so the key names
-        this query object and not only its id."""
-        return f"{self.config.evaluator_name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
+        """Returns the key of the requests to join.
+
+        The key identifies this query object. The query id is not enough, because two experiments can use the same one.
+        """
+        return f"{self.name}:{query.qid}:{id(query)}"  # type: ignore[attr-defined]
 
     @staticmethod
     def _jev_answer(llm_response: LLMResponseType[BaseModel], question: str) -> JevAnswer:
@@ -42,10 +42,10 @@ class JevEvaluatorMixin:
 
 
 class JevRubricEvaluatorMixin(JevEvaluatorMixin):
-    """Asks Jev one question per rubric criterion, all in a single request.
+    """Asks Jev one question for each criterion.
 
-    Jev cannot write a rubric, so the queries need one already, or the evaluator needs a
-    `rubric_generator` backed by an LLM.
+    All the questions are in one request. Jev cannot write a rubric. The queries need one already, or the evaluator needs
+    a `rubric_generator` with an LLM.
     """
 
     unsupported_options = (

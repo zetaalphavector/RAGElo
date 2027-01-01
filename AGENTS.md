@@ -66,7 +66,7 @@ BaseEvaluator (ragelo/evaluators/base_evaluator.py) — async-first, abstract
     Jev, JevPairwise, JevRubricPairwise, JevRubricPointwise
 ```
 
-All evaluations are **async**: `evaluate_async()` is the core abstract method. `evaluate_experiment()` orchestrates bounded concurrent execution via `asyncio.wait()` with configurable `n_processes`.
+All evaluations are **async**: `evaluate()` makes one evaluation and raises a `ValueError` if it fails. `evaluate_experiment()` runs up to `n_threads` evaluations at the same time and stores a failure as a result with its error in `exception`.
 
 ### LLM Providers
 
@@ -79,7 +79,7 @@ All evaluations are **async**: `evaluate_async()` is the core abstract method. `
 Supported backends and their call path:
 | `provider=` | SDK package | API path used |
 |---|---|---|
-| `"openai"` | `openai` | `chat.completions.create` |
+| `"openai"` | `openai` | `responses.create` |
 | `"anthropic"` | `anthropic` | `messages.create` |
 | `"mistral"` | `mistralai` | `chat.completions.create` |
 | `"cohere"` | `cohere` | `chat.completions.create` |
@@ -141,9 +141,9 @@ The codebase must read as if one person wrote it. **Find the existing pattern fi
 - Use `ConfigDict(arbitrary_types_allowed=True)` when needed (e.g., Jinja2 `Template` fields).
 
 **Async patterns:**
-- Core methods are `async` (`evaluate_async`, `call_async`).
+- A public method that calls an LLM or a retriever has two forms with the same arguments: `name` and `name_async`. The code is in the async one. `tests/unit/test_async_methods.py` lists the pairs.
 - Sync wrappers use `call_async_fn()` from `ragelo/utils.py` — never call `asyncio.run()` directly.
-- Bounded concurrency via `asyncio.wait()` with `n_processes`.
+- Bounded concurrency via `asyncio.Semaphore` with `n_threads`.
 
 ### The Chameleon Principle
 
@@ -163,7 +163,8 @@ If you can't find an existing pattern, that's a signal to ask before inventing o
 - Use `pytest` with `pytest-asyncio` and `pytest-mock`.
 - `MockLLMProvider` in `tests/conftest.py` returns deterministic responses based on the requested Pydantic schema — use it for all evaluator tests.
 - The `experiment` fixture loads test data from `tests/data/` (2 queries, 4 docs, 2 agents) — prefer using it over creating ad-hoc test data.
-- OpenAI integration tests are gated with `@pytest.mark.requires_openai` — they only run when `--runopenai` is passed.
+- `tests/unit/test_readme.py` runs every Python example in the README with a fake judge. An example must run after the ones above it.
+- Tests that call a real API have the marker `requires_anthropic` or `requires_typesafe`. They only run with `--runanthropic` or `--runtypesafe`.
 
 ### Style
 
@@ -219,7 +220,7 @@ class MyEvaluationAnswer(EvaluationAnswer):
     custom_field: str
 ```
 
-If a custom answer format is defined, a matching result type may also be needed in `ragelo/types/results.py`.
+Set it as `answer_format` on the evaluator. If its evaluations must load as this class, give it its own `answer_format` tag and add it to `answer_formats` on the result class in `ragelo/types/results.py`. Otherwise they load as the closest built-in format, with the extra fields as attributes.
 
 ### Step 4: Implement the evaluator
 
@@ -240,8 +241,8 @@ class MyEvaluator(BaseRetrievalEvaluator):
 | `system_prompt` / `user_prompt` | Always — defines the evaluator's behavior |
 | `_build_message()` | You need to inject extra context into templates (e.g., config fields) |
 | `_process_answer()` | You need post-processing of LLM output (e.g., aggregation, score normalization) |
-| `result_type` | You use a custom answer format |
-| `evaluate_async()` | Almost never — the base class handles LLM calls, caching, and error handling |
+| `answer_format` | You use a custom answer format |
+| `_evaluate_prompts()` | Almost never. The base class handles LLM calls, caching, and errors |
 
 For answer evaluators, the equivalent pairwise method is `_build_message_pairwise()`.
 

@@ -1,6 +1,6 @@
 import pytest
 
-from ragelo.utils import call_async_fn
+from ragelo.utils import call_async_fn, get_placeholders, string_to_template
 
 
 async def double(value: int) -> int:
@@ -17,3 +17,12 @@ class TestCallAsyncFn:
 
         with pytest.raises(RuntimeError, match="Await the async method instead"):
             call_async_fn(calls_the_wrapper)
+
+
+def test_placeholders_are_found_in_any_jinja_expression():
+    template = string_to_template("""
+        {# {{ query.comment }} #}
+        {{ query.query | upper }} {{ documents[0].text }}
+        {% if answer.text %}{{ answer.text[:100] }}{% endif %}
+    """)
+    assert get_placeholders(template) == {"query", "query.query", "documents", "answer", "answer.text"}

@@ -1,6 +1,7 @@
 from ragelo.types.configurations.agent_ranker_configs import AgentRankerConfig, EloAgentRankerConfig
 from ragelo.types.configurations.answer_evaluator_configs import (
     BaseAnswerEvaluatorConfig,
+    ChatPairwiseEvaluatorConfig,
     CustomPairwiseEvaluatorConfig,
     CustomPromptAnswerEvaluatorConfig,
     JevAnswerEvaluatorConfig,
@@ -48,6 +49,7 @@ __all__ = [
     "BaseRetrievalEvaluatorConfig",
     "BenchmarkDatasetConfig",
     "CLIConfig",
+    "ChatPairwiseEvaluatorConfig",
     "CustomPairwiseEvaluatorConfig",
     "CustomPromptAnswerEvaluatorConfig",
     "CustomPromptEvaluatorConfig",

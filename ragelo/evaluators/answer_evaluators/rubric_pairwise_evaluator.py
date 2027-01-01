@@ -1,10 +1,9 @@
-from __future__ import annotations
-
-from typing import Literal, cast
+from typing import Literal
 
 from pydantic import BaseModel, Field, create_model
 
-from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, T_AnswerResult
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
+from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory
 from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     citation_quality_criterion,
     citation_quality_score,
@@ -12,6 +11,7 @@ from ragelo.evaluators.answer_evaluators.builtin_criteria import (
     evaluate_evidence_recall,
     evidence_recall_criterion,
     get_evidence_snippets,
+    sort_documents,
 )
 from ragelo.evaluators.answer_evaluators.pairwise_evaluator import PairwiseAnswerEvaluator
 from ragelo.evaluators.rubric_evaluator_mixin import RubricEvaluatorMixin
@@ -20,12 +20,17 @@ from ragelo.types.configurations import RubricPairwiseEvaluatorConfig
 from ragelo.types.evaluables import ChatMessage, Evaluable, PairwiseGame
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
+from ragelo.types.results import PairwiseGameEvaluatorResult
 from ragelo.types.types import AnswerEvaluatorTypes
 from ragelo.utils import string_to_template
 
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.RUBRIC_PAIRWISE)
 class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
+    """Compares two answers on each criterion of a rubric. The answer that wins more criteria is the better one, and you
+    can give a criterion more weight. If the query has no rubric, RAGElo generates one.
+    """
+
     config: RubricPairwiseEvaluatorConfig
     system_prompt = string_to_template(
         """
@@ -176,11 +181,14 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             query=query,
             game=game,
         )
-        return LLMInputPrompt(
+        prompt = LLMInputPrompt(
             system_prompt=system_prompt,
             user_message=user_prompt,
             llm_response_schema=self._rubric_schema(query),
         )
+        documents = self._select_documents(query) if self.config.include_raw_documents else []
+        answers = {"Agent A": game.agent_a_answer, "Agent B": game.agent_b_answer}
+        return add_context(prompt, documents, answers, self.config.max_context_chars)
 
     def _process_answer(self, llm_response: LLMResponseType, query: Query) -> LLMResponseType:
         response_dict = llm_response.parsed_answer.model_dump()
@@ -193,7 +201,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
                 response["winner"] = "C"
             criteria.append(
                 CriterionEvaluation(
-                    criterion=crit_obj,
+                    criterion=crit_obj.model_copy(deep=True),
                     agent_a_assessment=response.get("agent_a_assessment", ""),
                     agent_b_assessment=response.get("agent_b_assessment", ""),
                     winner_reasoning=response.get("winner_reasoning", response.get("reasoning", "")),
@@ -202,20 +210,22 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
                     score_b=response.get("score_b", 0.0),
                     loser_fix=response.get("loser_fix", ""),
                     failure_tags=response.get("failure_tags", []),
-                    confidence=response.get("confidence", 1.0),
+                    confidence=response.get("confidence"),
                     missing_evidence_doc_ids=response.get("missing_evidence_doc_ids", []),
                     missing_evidence_snippets=response.get("missing_evidence_snippets", []),
                 )
             )
         return LLMResponseType(
             raw_answer=llm_response.raw_answer,
-            parsed_answer=RubricAnswerFormat(criteria=criteria, rubric_fingerprint=query.rubric_fingerprint),
+            parsed_answer=RubricAnswerFormat(criteria=criteria),
         )
 
     def _rubric_conversation_context(self, query: Query) -> list[ChatMessage]:
         return self._get_conversation_context(query)
 
-    async def _augment_judgment(self, result: T_AnswerResult, query: Query, evaluable: Evaluable) -> T_AnswerResult:
+    async def _augment_judgment(
+        self, result: PairwiseGameEvaluatorResult, query: Query, evaluable: Evaluable
+    ) -> PairwiseGameEvaluatorResult:
         if not self.config.evidence_recall and not self.config.citation_quality:
             return result
         answer_format = result.answer
@@ -227,8 +237,8 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
         criteria = list(answer_format.criteria)
         updates: dict = {}
 
-        if self.config.evidence_recall:
-            snippets = get_evidence_snippets(query, self.config.evidence_snippets)
+        snippets = get_evidence_snippets(query, self.config.evidence_snippets) if self.config.evidence_recall else []
+        if snippets:
             recall_a = await evaluate_evidence_recall(self.llm_provider, agent_a_text, snippets)
             recall_b = await evaluate_evidence_recall(self.llm_provider, agent_b_text, snippets)
             updates["evidence_recall_a"] = recall_a
@@ -244,9 +254,11 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
 
         if self.config.citation_quality:
-            relevant_doc_ids = list(query.retrieved_docs.keys())
-            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, relevant_doc_ids)
-            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, relevant_doc_ids)
+            docs_a = sort_documents(query, evaluable.agent_a_answer.agent)
+            docs_b = sort_documents(query, evaluable.agent_b_answer.agent)
+            max_chars = self.config.max_context_chars
+            cq_a = await evaluate_citation_quality(self.llm_provider, agent_a_text, docs_a, max_chars)
+            cq_b = await evaluate_citation_quality(self.llm_provider, agent_b_text, docs_b, max_chars)
             updates["citation_quality_a"] = cq_a
             updates["citation_quality_b"] = cq_b
             score_a = citation_quality_score(cq_a)
@@ -261,7 +273,7 @@ class RubricPairwiseEvaluator(RubricEvaluatorMixin, PairwiseAnswerEvaluator):
             )
 
         updates["criteria"] = criteria
-        return cast(T_AnswerResult, result.model_copy(update={"answer": answer_format.model_copy(update=updates)}))
+        return result.model_copy(update={"answer": answer_format.model_copy(update=updates)})
 
     @staticmethod
     def __side_by_side_criterion(

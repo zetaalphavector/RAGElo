@@ -26,7 +26,7 @@ from ragelo.types.answer_formats import (
 from ragelo.types.configurations import ReasonerEvaluatorConfig, RubricCoverageEvaluatorConfig
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.results import RetrievalEvaluatorResult
-from ragelo.utils import call_async_fn, string_to_template
+from ragelo.utils import string_to_template
 
 
 def _schema_flags(schema) -> list[str]:
@@ -140,10 +140,8 @@ class TestRDNAMEvaluator:
         )
         query = experiment["0"]
 
-        result = call_async_fn(evaluator.evaluate_async, (query, query.retrieved_docs["0"]))
-
-        assert result.answer is None
-        assert "gateway said no" in result.exception
+        with pytest.raises(ValueError, match="gateway said no"):
+            evaluator.evaluate(query, query.retrieved_docs["0"])
 
     @pytest.mark.parametrize("use_aspects", [False, True])
     @pytest.mark.parametrize("use_multiple_annotators", [False, True])
@@ -164,7 +162,7 @@ class TestRDNAMEvaluator:
         answer = Experiment(**config)["0"].retrieved_docs["0"].evaluations["RDNAM"].answer
         aspect = 2.0 if use_aspects else None
         assert (answer.score, answer.intent_match, answer.trustworthiness) == (1.0, aspect, aspect)
-        assert answer.reasoning.count("Doc judged") == (5 if use_multiple_annotators else 1)
+        assert answer.reasoning.count("Doc evaluated") == (5 if use_multiple_annotators else 1)
 
 
 class TestReasonerEvaluator:
@@ -194,10 +192,10 @@ class TestReasonerEvaluator:
         evaluator = ReasonerEvaluator.from_config(config=base_retrieval_eval_config, llm_provider=llm_provider_mock)
         query = experiment["0"]
 
-        result = call_async_fn(evaluator.evaluate_async, (query, query.retrieved_docs["0"]))
+        with pytest.warns(UserWarning, match="evaluations failed"):
+            failures = evaluator.evaluate_all_evaluables(query)
 
-        assert result.exception == recorded
-        assert result.answer is None
+        assert {(failure.exception, failure.answer) for failure in failures} == {(recorded, None)}
 
 
 class TestCustomPromptEvaluator:
@@ -255,7 +253,7 @@ class TestCustomPromptEvaluator:
             query="this is a query",
             document="this is a document",
             query_metadata={"q_metadata": "q_1"},
-            doc_metadata={"d_metadata": "d_1"},
+            document_metadata={"d_metadata": "d_1"},
         )
         assert (
             llm_provider_mock_retrieval.async_call_mocker.call_args_list[0][0][0].user_message
@@ -284,7 +282,7 @@ class TestCustomPromptEvaluator:
 
         assert query.retrieved_docs["d"].evaluation.answer == answer
         assert query.get_qrels() == {}
-        assert "does not contribute a relevance label" in caplog.text
+        assert "1 of 1 documents do not have a current score" in caplog.text
 
     @pytest.mark.parametrize(
         ("relevance_grades", "bounds"),
@@ -451,7 +449,7 @@ class TestGuidelines:
         guided = calls[1][0][0]
         assert guided.system_prompt.startswith(plain.system_prompt)
         assert guided.system_prompt.endswith("<guidelines>\nPrefer primary sources.\n</guidelines>")
-        assert "The user message carries only the material to judge." in guided.system_prompt
+        assert "The user message contains only the context to evaluate." in guided.system_prompt
         assert guided.user_message == plain.user_message
 
     def test_rubric_evaluators_pass_guidelines_on_to_rubric_generation(self, llm_provider_mock, experiment):
@@ -464,7 +462,7 @@ class TestGuidelines:
             llm_provider=llm_provider_mock,
         )
 
-        evaluator.prepare_query(experiment["0"])
+        evaluator.evaluate_all_evaluables(experiment["0"])
 
         generation_input = llm_provider_mock.async_call_mocker.call_args_list[0][0][0]
         assert generation_input.system_prompt.endswith("<guidelines>\nOnly count cited facts.\n</guidelines>")
@@ -545,17 +543,17 @@ class TestRubricCoverageEvaluator:
         with pytest.raises(ValueError, match="less than or equal to 2"):
             criterion_schema(reasoning="too generous", score=3)
 
-    def test_judging_directly_without_a_rubric_raises_instead_of_generating(self, llm_provider_mock, experiment):
+    def test_evaluating_directly_without_a_rubric_raises_instead_of_generating(self, llm_provider_mock, experiment):
         query = experiment["0"]
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography", force=True),
             llm_provider=llm_provider_mock,
         )
-        with pytest.raises(RuntimeError, match="no rubric to grade against"):
+        with pytest.raises(RuntimeError, match="get_rubric_generator"):
             evaluator.evaluate(query, query.retrieved_docs["0"])
 
     def test_evaluate_experiment_generates_the_rubric_from_the_pooled_documents(self, llm_provider_mock, experiment):
-        def generate_then_judge(input, response_schema):
+        def generate_then_evaluate(input, response_schema):
             if issubclass(response_schema, RubricSchema):
                 parsed = RubricSchema(criteria=self._rubric())
             else:
@@ -565,7 +563,7 @@ class TestRubricCoverageEvaluator:
                 )
             return LLMResponseType(raw_answer=parsed.model_dump_json(), parsed_answer=parsed)
 
-        llm_provider_mock.async_call_mocker.side_effect = generate_then_judge
+        llm_provider_mock.async_call_mocker.side_effect = generate_then_evaluate
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography"),
             llm_provider=llm_provider_mock,
@@ -582,21 +580,29 @@ class TestRubricCoverageEvaluator:
             for document in query.retrieved_docs.values():
                 assert document.evaluations["rubric_coverage"].answer.score == 2
 
-    def test_evaluate_experiment_fails_loud_when_the_rubric_source_is_missing(self, llm_provider_mock, experiment):
-        llm_provider_mock.async_call_mocker.side_effect = lambda input, schema: LLMResponseType(
-            raw_answer="rubric", parsed_answer=RubricSchema(criteria=self._rubric())
-        )
-        experiment["0"].reference_answer = "Brasilia, since 1960."
+    def test_a_query_without_a_rubric_does_not_stop_the_others(self, llm_provider_mock, experiment):
+        def generate_then_evaluate(prompt, schema):
+            if issubclass(schema, RubricSchema):
+                return LLMResponseType(raw_answer="rubric", parsed_answer=RubricSchema(criteria=self._rubric()))
+            answer = schema(reasoning="Addresses both.", **dict.fromkeys(_schema_flags(schema), True))
+            return LLMResponseType(raw_answer="{}", parsed_answer=answer)
+
+        llm_provider_mock.async_call_mocker.side_effect = generate_then_evaluate
         evaluator = RubricCoverageEvaluator.from_config(
             config=RubricCoverageEvaluatorConfig(expert_in="geography", rubric_source="reference_answer"),
             llm_provider=llm_provider_mock,
         )
 
-        with pytest.raises(RuntimeError, match="1 queries have no rubric"):
+        with pytest.raises(RuntimeError, match="2 rubrics were not generated") as caught:
             evaluator.evaluate_experiment(experiment)
+        assert caught.value.__cause__ is not None
 
-        assert experiment["0"].rubric, "the query with a reference answer must keep its generated rubric"
-        assert not experiment["1"].rubric
+        experiment["0"].reference_answer = "Brasilia, since 1960."
+        with pytest.warns(UserWarning, match="1 rubrics were not generated"):
+            evaluator.evaluate_experiment(experiment)
+        evaluated = {query.qid: [len(d.evaluations) for d in query.retrieved_docs.values()] for query in experiment}
+        assert set(evaluated["0"]) == {1}
+        assert set(evaluated["1"]) == {0}
 
     def test_editing_the_rubric_invalidates_that_querys_cached_judgements(self, llm_provider_mock, experiment):
         query = experiment["0"]
@@ -618,7 +624,7 @@ class TestRubricCoverageEvaluator:
 
         query.rubric = [*self._rubric(), Criterion(criterion_name="dates_it", short_question="Does it give a date?")]
         evaluator.evaluate(query, document)
-        assert llm_provider_mock.async_call_mocker.call_count == 2, "an edited rubric must re-judge"
+        assert llm_provider_mock.async_call_mocker.call_count == 2, "an edited rubric must be evaluated again"
 
     def test_a_judgement_made_before_fingerprints_existed_is_reused(self, llm_provider_mock, experiment):
         query = experiment["0"]
@@ -639,6 +645,20 @@ class TestRubricCoverageEvaluator:
 
         evaluator.evaluate(query, query.retrieved_docs["0"])
         assert llm_provider_mock.async_call_mocker.call_count == 0
+
+    def test_a_judgement_with_another_rubric_and_no_fingerprint_is_replaced(self, llm_provider_mock, experiment):
+        query = experiment["0"]
+        query.rubric = self._rubric()
+        evaluator = get_retrieval_evaluator("rubric_coverage", llm_provider_mock, expert_in="geography")
+        result = evaluator.evaluate(query, query.retrieved_docs["0"])
+        result.fingerprint = None
+        query.add_evaluation(query.retrieved_docs["0"], result, force=True, exist_ok=True)
+
+        evaluator.evaluate(query, query.retrieved_docs["0"])
+        assert llm_provider_mock.async_call_mocker.call_count == 1
+        query.rubric = query.rubric[:1]
+        evaluator.evaluate(query, query.retrieved_docs["0"])
+        assert llm_provider_mock.async_call_mocker.call_count == 2
 
 
 class TestDomainExpertEvaluator:
@@ -705,8 +725,8 @@ class TestFewShotEvaluator:
         assistant_answer_2 = json.loads(messages[3]["content"])
         assert assistant_answer_1["reasoning"] == "This is a good document"
         assert assistant_answer_2["reasoning"] == "This is a bad document"
-        assert assistant_answer_1["relevance"] == 2
-        assert assistant_answer_2["relevance"] == 0
+        assert assistant_answer_1["score"] == 2
+        assert assistant_answer_2["score"] == 0
         assert "What is the capital of Brazil?" in messages[-1]["content"]  # Should contain the actual query
 
 
@@ -798,7 +818,7 @@ class TestReadmeExamples:
             query="What is the capital of Brazil?",  # The user query
             document="Rio de Janeiro is the capital of Brazil.",  # The retrieved document
             query_metadata={"today_date": "08-04-2024"},  # Some metadata for the query
-            doc_metadata={"date": "04-03-1950"},  # Some metadata for the document
+            document_metadata={"date": "04-03-1950"},  # Some metadata for the document
         )
         call_args = llm_provider_mock.async_call_mocker.call_args_list
         assert isinstance(result.answer, ResponseSchema)

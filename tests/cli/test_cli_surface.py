@@ -1,7 +1,5 @@
 """The CLI's parameters are generated from the config classes by `ragelo.cli.args`."""
 
-from __future__ import annotations
-
 import inspect
 from collections.abc import Callable
 from typing import Annotated, Any, get_type_hints
@@ -16,7 +14,8 @@ from typer.testing import CliRunner
 
 from ragelo.cli.args import cli_type, config_command, config_parameters
 from ragelo.cli.cli import app
-from ragelo.types import BaseConfig
+from ragelo.types import BaseConfig, CLIConfig, EloAgentRankerConfig, PairwiseEvaluatorConfig
+from ragelo.types.configurations.cli_configs import BaseCLIConfig
 from ragelo.types.types import RetrievalEvaluatorTypes
 
 
@@ -83,7 +82,7 @@ class TestConfigParameters:
 
         @toy.command()
         @config_command
-        def judge(config: ToyConfig) -> None:
+        def evaluate(config: ToyConfig) -> None:
             received.append(config)
 
         result = CliRunner().invoke(toy, ["q.csv", "--top-k", "3", "--grades", "a", "--grades", "b", "--force"])
@@ -95,7 +94,7 @@ class TestConfigParameters:
 
 
 class TestCommands:
-    @pytest.mark.parametrize("path", sorted(COMMANDS))
+    @pytest.mark.parametrize("path", sorted(COMMANDS.keys() - {"describe-evaluators"}))
     def test_a_command_takes_every_field_of_its_config_that_the_command_line_can_express(self, path):
         hints = get_type_hints(inspect.unwrap(COMMANDS[path].callback))
         [config_class] = [hint for name, hint in hints.items() if name != "return"]
@@ -131,8 +130,8 @@ class TestParsing:
         assert parse("answer-evaluator pairwise", [flag])["force"] is value
 
     def test_numbers_are_parsed_and_a_wrong_type_is_refused(self):
-        assert parse("run-all", ["--n-processes", "4", "--elo-k", "16"])["n_processes"] == 4
-        assert refuses("run-all", ["--n-processes", "many"]) == "BadParameter"
+        assert parse("run-all", ["--n-threads", "4", "--elo-k", "16"])["n_threads"] == 4
+        assert refuses("run-all", ["--n-threads", "many"]) == "BadParameter"
 
     def test_an_optional_value_left_out_is_none(self):
         parsed = parse("retrieval-evaluator rdnam", [])
@@ -150,3 +149,8 @@ class TestParsing:
     )
     def test_prompts_schemas_and_callables_are_not_options(self, hidden):
         assert refuses("answer-evaluator pairwise", [hidden, "x"]) == "NoSuchOption"
+
+
+def test_no_option_of_run_all_is_ignored():
+    options = CLIConfig.model_fields.keys() - BaseCLIConfig.model_fields - {"documents_csv_file", "answers_csv_file"}
+    assert options <= PairwiseEvaluatorConfig.model_fields.keys() | EloAgentRankerConfig.model_fields.keys()

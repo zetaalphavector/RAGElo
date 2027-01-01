@@ -1,7 +1,12 @@
+import itertools
+import random
+from typing import Any
+
+from ragelo.evaluators.answer_evaluators.answer_context import add_context
 from ragelo.evaluators.answer_evaluators.base_answer_evaluator import AnswerEvaluatorFactory, BaseAnswerEvaluator
 from ragelo.types.answer_formats import EvaluationAnswer, PairwiseEvaluationAnswer
 from ragelo.types.configurations import PairwiseEvaluatorConfig
-from ragelo.types.evaluables import ChatMessage, PairwiseGame
+from ragelo.types.evaluables import ChatMessage, Evaluable, PairwiseGame
 from ragelo.types.formats import LLMInputPrompt
 from ragelo.types.query import Query
 from ragelo.types.results import PairwiseGameEvaluatorResult
@@ -11,9 +16,11 @@ from ragelo.utils import string_to_template
 
 @AnswerEvaluatorFactory.register(AnswerEvaluatorTypes.PAIRWISE)
 class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, PairwiseGameEvaluatorResult]):
-    """An evaluator that evaluates RAG-based answers pairwise, with document reasoning and citations."""
+    """Compares two answers and picks the better one, or a tie. The judge also explains the choice."""
 
     config: PairwiseEvaluatorConfig
+    pairwise = True
+    _required_input = "a query with answers from two agents"
     answer_format: type[EvaluationAnswer] = PairwiseEvaluationAnswer
     result_type = PairwiseGameEvaluatorResult
     user_prompt_document = "[{did}] {doc}"
@@ -30,7 +37,7 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {%- elif annotation or reasoning %}
         For each cited document, you will be provided with its relevance evaluation.
         {%- endif %}
-        {%- if not reasoning %}
+        {%- if annotation %}
         Each document is scored in a scale of 0 to 2, where:
             - 0: the document is not relevant to the query
             - 1: the document is somewhat relevant to the query
@@ -67,16 +74,16 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {%- if documents %}
         [Reference Documents]
         {%- for d in documents %}
-        {%- set judged = d.evaluation and d.evaluation.answer %}
-        {%- if doc and (annotation or reasoning) and judged %}
+        {%- set evaluation = d.evaluation and d.evaluation.answer %}
+        {%- if doc and (annotation or reasoning) and evaluation %}
             Document ID: [{{ d.did }}]
             Content: {{ d.text }}
-            Relevance: {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
+            Relevance:  {% if annotation %}{{ evaluation.score }}{% endif %}{% if annotation and reasoning %} - {% endif %}{% if reasoning %}{{ evaluation.reasoning }}{% endif %} 
         ------------------
         {%- elif doc %}
             [{{ d.did }}]: {{ d.text }}
-        {%- elif (annotation or reasoning) and judged %}
-            [{{d.did }}] {% if reasoning %} {{ d.evaluation.answer.reasoning }} {% else %} {{ d.evaluation.answer.score }} {% endif %}
+        {%- elif (annotation or reasoning) and evaluation %}
+            [{{d.did }}]  {% if annotation %}{{ evaluation.score }}{% endif %}{% if annotation and reasoning %} - {% endif %}{% if reasoning %}{{ evaluation.reasoning }}{% endif %} 
         {% endif -%}
         {% endfor %}
         {% endif -%}
@@ -99,6 +106,20 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
         {% endif -%}
         [The End of {% if game.agent_b_answer.conversation %}Conversation with{% else %}Answer from{% endif %} Assistant B]""")
 
+    def _prepare_evaluables(self, query: Query) -> list[Evaluable]:
+        """Returns up to `n_games_per_query` games, after adding missing ones.
+
+        The games that this evaluator already evaluated come first.
+        """
+        pairs = [p for p in itertools.combinations(query.answers, 2) if query.get_pairwise_game(*p) is None]
+        random.shuffle(pairs)
+        for agent_a, agent_b in pairs[: max(0, self.config.n_games_per_query - len(query.pairwise_games))]:
+            query.add_pairwise_game(agent_a, agent_b)
+        games: list[Evaluable] = sorted(
+            query.pairwise_games.values(), key=lambda game: self.name not in game.evaluations
+        )
+        return games[: self.config.n_games_per_query]
+
     @staticmethod
     def _get_conversation_prefix(conversation: list[ChatMessage] | None) -> list[ChatMessage]:
         if not conversation:
@@ -118,20 +139,23 @@ class PairwiseAnswerEvaluator(BaseAnswerEvaluator[PairwiseEvaluatorConfig, Pairw
                 return self._get_conversation_prefix(answer.conversation)
         return []
 
-    def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
-        documents = self._filter_documents(query)
-        is_conversation = bool(game.agent_a_answer.conversation or game.agent_b_answer.conversation)
-        context = {
+    def _prompt_variables(self, query: Query, game: PairwiseGame) -> dict[str, Any]:
+        return {
             "factors": self.config.factors,
             "query": query,
-            "documents": documents,
+            "documents": self._filter_documents(query),
             "game": game,
             "doc": self.config.include_raw_documents,
             "annotation": self.config.include_relevance_score,
             "reasoning": self.config.include_relevance_reasoning,
-            "is_conversation": is_conversation,
+            "is_conversation": bool(game.agent_a_answer.conversation or game.agent_b_answer.conversation),
         }
-        return LLMInputPrompt(
-            system_prompt=self.system_prompt.render(**context),
-            user_message=self.user_prompt.render(**context),
+
+    def _build_message_pairwise(self, query: Query, game: PairwiseGame) -> LLMInputPrompt:
+        variables = self._prompt_variables(query, game)
+        prompt = LLMInputPrompt(
+            system_prompt=self.system_prompt.render(**variables),
+            user_message=self.user_prompt.render(**variables),
         )
+        answers = {"Assistant A": game.agent_a_answer, "Assistant B": game.agent_b_answer}
+        return add_context(prompt, [], answers, self.config.max_context_chars)

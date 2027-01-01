@@ -38,30 +38,18 @@ class InstructorProvider(BaseLLMProvider):
     def __init__(self, config: InstructorConfiguration, client: AsyncInstructor | None = None) -> None:
         if not _INSTRUCTOR_AVAILABLE:
             raise ImportError("instructor is not installed. Install it with: pip install 'ragelo[instructor]'")
-        super().__init__(config)
-        self.__instructor_client = client or self.__get_instructor_client(config)
+        super().__init__(config, client)
 
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
-        messages: list[dict[str, str]] = []
-        if input.messages:
-            messages = input.messages
-        else:
-            if input.system_prompt:
-                messages.append({"role": "system", "content": input.system_prompt})
-            if input.user_message:
-                messages.append({"role": "user", "content": input.user_message})
-        if not messages:
-            raise ValueError("No input provided")
-
         call_kwargs: dict[str, Any] = {**self.config.model_kwargs}
         if self.config.temperature is not None:
             call_kwargs["temperature"] = self.config.temperature
         if self.config.max_tokens is not None:
             call_kwargs["max_tokens"] = self.config.max_tokens
         try:
-            parsed_answer = await self.__instructor_client.create(
+            parsed_answer = await self._get_client().create(
                 response_model=response_schema,
-                messages=messages,  # type: ignore
+                messages=input.to_messages(),  # type: ignore
                 max_retries=self.config.max_retries,
                 **call_kwargs,
             )
@@ -88,17 +76,17 @@ class InstructorProvider(BaseLLMProvider):
             output_tokens=getattr(usage, "output_tokens", None) or getattr(usage, "completion_tokens", None) or 0,
         )
 
-    @staticmethod
-    def __get_instructor_client(config: InstructorConfiguration) -> AsyncInstructor:
+    def _create_client(self) -> AsyncInstructor:
         try:
-            cache = AutoCache(config.cache_size) if config.use_cache else None
-            provider_kwargs: dict[str, Any] = {**config.model_kwargs}
-            if config.api_key is not None:
-                provider_kwargs["api_key"] = config.api_key.get_secret_value()
+            cache = AutoCache(self.config.cache_size) if self.config.use_cache else None
+            provider_kwargs: dict[str, Any] = {**self.config.model_kwargs}
+            if self.config.api_key is not None:
+                provider_kwargs["api_key"] = self.config.api_key.get_secret_value()
+            mode = instructor.Mode.RESPONSES_TOOLS if self.config.model.startswith("openai/") else None
             instructor_client = instructor.from_provider(
-                config.model, async_client=True, cache=cache, **provider_kwargs
+                self.config.model, async_client=True, cache=cache, mode=mode, **provider_kwargs
             )
         except ConfigurationError as e:
-            raise ValueError(f"Failed to initialize instructor client for model '{config.model}': {e}") from e
+            raise ValueError(f"Failed to initialize instructor client for model '{self.config.model}': {e}") from e
 
         return instructor_client

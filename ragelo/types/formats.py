@@ -14,7 +14,7 @@ class LLMInputPrompt(BaseModel):
     system_prompt: str | None = None
     user_message: str | None = None
     messages: list[dict[str, str]] | None = None
-    llm_response_schema: type[BaseModel] | dict[str, Any] | None = None
+    llm_response_schema: type[BaseModel] | None = None
     questions: dict[str, dict[str, Any]] | None = None
     batch_key: str | None = None
 
@@ -30,6 +30,12 @@ class LLMInputPrompt(BaseModel):
             self.user_message = self.system_prompt
             self.system_prompt = None
         return self
+
+    def to_messages(self) -> list[dict[str, str]]:
+        """Returns the prompt as a list of messages."""
+        system = [{"role": "system", "content": self.system_prompt}] if self.system_prompt else []
+        user = [{"role": "user", "content": self.user_message}] if self.user_message else []
+        return system + (self.messages or user)
 
 
 class LLMUsage(BaseModel):

@@ -1,49 +1,46 @@
 # Architecture
 
-RAGElo separates evaluation into three layers. The split follows the TREC lineage
-(`trec_eval` → `pytrec_eval` → `ir_measures`), where a judgment is inert data and a metric is a
-pure function of qrels and runs, with no notion of who produced the labels.
+RAGElo has three layers. The same split is used by the TREC tools (`trec_eval`, `pytrec_eval`, `ir_measures`): an
+evaluation is only data, and a metric is a calculation on that data. The metric does not depend on who made the
+evaluation.
 
-1. **Artifacts** — the data an evaluation is grounded in: queries, reference answers, and the
-   rubric a complete answer must satisfy. Owned, versioned and reviewed by a human. A judge must
-   never be able to regenerate the artifact it is scored against, or the evaluation reduces to two
-   LLM approaches agreeing with each other. Generators produce artifacts; they are not judges, and
-   they run before judging rather than inside it.
-2. **Judges** — read artifacts, ask an LLM, and write a typed judgment onto an evaluable. A judge's
-   identity is its name, so adding one should be cheap.
-3. **Measures** — turn judgments into numbers. They know about qrels and runs, never about which
-   judge produced them.
+1. **Artifacts** are the data that an evaluation needs: the queries, the reference answers and the rubrics. A person
+   owns them and can review them. Generators create artifacts before the evaluation starts. An evaluator never changes
+   its artifacts, because it would then be evaluating against its own opinion.
+2. **Evaluators** read the artifacts, ask an LLM, and store an evaluation on a document, an answer or a game. An
+   evaluator is identified by its name.
+3. **Measures** calculate numbers from the evaluations. They read qrels (the relevance of each document) and runs (the
+   documents of each agent). They work the same way for every evaluator.
 
-Each crossing between layers is a declared contract rather than an inference, so that adding a
-judge does not ripple into the metrics layer.
+The layers are connected by fixed contracts. You can add an evaluator without a change in the measures.
 
 ```mermaid
 flowchart TB
-    subgraph artifacts["Layer 1 · Artifacts — data a human owns and reviews"]
+    subgraph artifacts["Layer 1 · Artifacts: data a human owns and reviews"]
         query["Query<br/>qid · query · metadata<br/>reference_answer"]
-        rubric["Query.rubric — a Criterion list<br/>criterion_name · short_question<br/>evidence · weight"]
+        rubric["Query.rubric: a Criterion list<br/>criterion_name · short_question<br/>evidence · weight"]
         generator["RubricGenerator<br/>source = documents or reference_answer"]
         query --- rubric
         query -->|"reference_answer or retrieved_docs"| generator
         generator -->|"writes, once per query"| rubric
     end
 
-    subgraph judges["Layer 2 · Judges — LLM machinery"]
+    subgraph evaluators["Layer 2 · Evaluators: LLM machinery"]
         retrieval["BaseRetrievalEvaluator<br/>reasoner · domain_expert · RDNAM<br/>few_shot · custom_prompt · rubric_coverage"]
         answer["BaseAnswerEvaluator<br/>pairwise · rubric_pointwise<br/>rubric_pairwise · custom_prompt"]
         format["answer_format<br/>the schema asked of the LLM"]
-        stored["Document.evaluations keyed by evaluator name<br/>EvaluatorResult.answer<br/>discriminated by the answer_format tag"]
+        stored["Document.evaluations keyed by evaluator name<br/>EvaluatorResult.answer<br/>loaded by the answer_format tag"]
         retrieval --> format
         answer --> format
         retrieval --> stored
         answer --> stored
     end
 
-    subgraph measures["Layer 3 · Measures — pure functions of qrels and runs"]
+    subgraph measures["Layer 3 · Measures: pure functions of qrels and runs"]
         flat["get_qrels<br/>qid → did → relevance"]
         subtopic["get_rubric_qrels<br/>Qrel with iteration = subtopic"]
         runs["get_runs<br/>agent → qid → did → score"]
-        agg["evaluate_retrieval<br/>is_coverage_measure routes each metric<br/>ir_measures.calc_aggregate"]
+        agg["evaluate_retrieval<br/>is_coverage_measure routes each metric<br/>calc_per_query"]
         cmp["compare_retrieval<br/>paired per-query deltas<br/>sign-flip permutation p-value"]
         flat --> agg
         subtopic --> agg
@@ -53,115 +50,162 @@ flowchart TB
         runs --> cmp
     end
 
-    rubric -->|"judges read it, never invent it"| retrieval
+    rubric -->|"evaluators read it, never invent it"| retrieval
     rubric --> answer
-    stored -->|"GradedJudgment.relevance"| flat
-    stored -->|"SubtopicJudgment.subtopics"| subtopic
+    stored -->|"relevance()"| flat
+    stored -->|"subtopics()"| subtopic
 ```
 
 ## The contracts
 
-| crossing | contract | why it is not an inference |
+| From, to | Contract | What it guarantees |
 |---|---|---|
-| artifact → judge | `Query.rubric` | A rubric on the query is persisted, reviewable, and shared by every judge that grades against it, rather than being private to one evaluator instance. |
-| caller → experiment | `Experiment.add_query` idempotence | Re-adding an existing query keeps the stored query and everything accumulated on it (documents, rubric, evaluations); `force=True` replaces it. A harness can re-declare its query set every run without discarding paid-for judgements or keeping documents retrieved for a since-edited query. |
-| retriever → experiment | the `Retriever` protocol returning `RetrievedDocument`s | `run_retrievers` records the mapping key as the agent name and pools by `did`, so one judgement serves every system that surfaced the document. A `did` arriving with different text raises rather than silently merging two corpora. |
-| generator → artifact | `prepare_experiment` / `prepare_query` writing `Query.rubric` | Artifact production is a phase that completes before any judging starts, so a rubric cannot be invented halfway through a run, and every judgment in a run is made against the same one. |
-| artifact → judgment | `RubricJudgment.rubric_fingerprint` | A rubric judgment is only meaningful against the rubric it was made against. Recording which one lets an edit to a single query's rubric re-judge that query and nothing else, instead of forcing `force=True` over the whole experiment. |
-| judge → LLM | `answer_format` on the evaluator | A result class is shared by every judge writing to the same evaluable, so its `answer` union says what it can *store*. Deriving the request schema from that union's first member would let a reordering change what the LLM is asked for. |
-| judge → storage | the `answer_format` tag plus `Field(discriminator=...)` | Structural matching cannot separate formats where one declares a superset of another's fields, and it fails silently by dropping the surplus. |
-| judgment → measure | `GradedJudgment` / `SubtopicJudgment` | The metrics layer asks a judgment what it contributes. A judge with a new payload needs no change in `get_qrels` or `get_rubric_qrels`. |
-| judgment → aggregate | computed fields on the rubric answer formats | `average_score`, `agent_a_wins`, `winner` and `margin` are pure functions of the per-criterion verdicts, so a judge cannot store an aggregate that contradicts the criteria it recorded. They still serialize, so consumers read them as before. |
+| artifact, evaluator | `Query.rubric` | The rubric is saved with the query. All the rubric evaluators use the same one. |
+| caller, experiment | `Experiment.add_query` | Adding a known query again changes nothing. See [Adding a query twice](#adding-a-query-twice). |
+| retriever, experiment | the `Retriever` protocol | `run_retrievers` stores each document once, with the names of the systems that found it. Two different texts with the same document id raise an error. |
+| generator, artifact | `_prepare_experiment`, `_prepare_query` | All the rubrics exist before the first evaluation. See [Rubrics come first](#rubrics-come-first). |
+| inputs, evaluation | `EvaluatorResult.fingerprint` | An evaluation is reused only for the same inputs. See [When an evaluation is reused](#when-an-evaluation-is-reused). |
+| evaluation, storage | `Query.add_evaluation` | A document, an answer or a game has one evaluation for each evaluator name. |
+| evaluator, LLM | `answer_format` of the evaluator | It is the schema of the LLM response. The option `result_type` replaces it. |
+| storage, evaluation | the `answer_format` tag | It tells which class to load. See [Loading an answer](#loading-an-answer). |
+| evaluation, measure | the methods `relevance()` and `subtopics()` of an answer | An evaluation returns its own relevance or subtopics. You can add an answer format without a change in `get_qrels` or `get_rubric_qrels`. |
+| criteria, total | computed fields of the rubric formats | A total always matches its criteria. See [Totals are calculated](#totals-are-calculated). |
 
-### Declaring a query twice is normal
+### Adding a query twice
 
-A harness re-declares its queries on every run, against an experiment that may already hold a pool
-and its judgements. So `add_query` is idempotent: re-adding an existing query keeps the stored one
-and everything accumulated on it (documents, rubric, answers, games, evaluations), and ignores the
-re-declaration. `force=True` replaces the query outright and warns with a count of what it drops.
+A script usually adds all its queries on every run, also when the experiment already has them. `add_query` keeps the
+stored query with its documents, rubric, answers, games and evaluations. It logs a warning if the new query has other
+values. `force=True` replaces the query, and the warning says how much is lost.
 
-Keeping the stored query rather than merging fields is the deliberate choice. A rubric the
-experiment generated and the judgements made against it cost money, and the pooled documents were
-retrieved for the stored query's text; a caller re-declaring a plain query (no rubric, edited
-text) that merged into the stored one would either discard the generated rubric or leave documents
-retrieved for a different question. So changing an input means a new experiment, not a mutated one.
+RAGElo does not merge the two queries. The rubric and the evaluations cost money, and the documents were retrieved for
+the text of the stored query. A merge could delete the rubric, or keep documents that belong to another question. To
+change the inputs, create a new experiment.
 
-This mirrors `Query.add_retrieved_doc`, which has always merged `retrieved_by` into an existing
-document rather than replacing it.
+### Continuing a retrieval run
 
-The same reload is what makes a pooled experiment resumable. `retrieved_docs` holds what *any*
-system retrieved, and each document's `retrieved_by` maps system to score, so `Query.retrieval_systems`
-tells a caller which systems it has already pooled. `Experiment.run_retrievers` is the harness loop
-built on that: handed named `Retriever`s, it fetches only the (query, system) pairs not yet pooled
-and saves after each fetch, so a new retrieval system costs the documents no existing one found
-rather than a fresh run, and an interrupted run resumes where it stopped. It also means one
-judgement serves every system that surfaced that document.
+Each document has a `retrieved_by` dictionary with the score from each system. `Query.retrieval_systems` returns the
+systems that already have documents for the query. `Experiment.run_retrievers` calls a system only for the queries
+without its documents, and saves after each call.
 
-### Artifact production is a phase, not a side effect
+- An interrupted run continues where it stopped.
+- If the scores of a system do not go from high to low, they are ignored. The order of its documents is the ranking.
+- If two documents of a system have the same score, the second one gets a slightly lower score. This keeps their order.
+- A ranking in a file can only add documents at the end of the saved one. If it is different in another way, the saved
+  one is used, and a warning is logged. `force=True` replaces it.
+- After you add another system, only its new documents are evaluated.
+- One evaluation of a document counts for all the systems that found it.
 
-`evaluate_experiment` and `evaluate_all_evaluables` run `prepare_experiment` / `prepare_query`
-before judging. `BaseEvaluator` declares both as no-ops; an evaluator that grades against data it
-can generate overrides them, and the rubric evaluators do so by delegating to `RubricGenerator`.
+### Rubrics come first
 
-The ordering is the point. Generation used to happen inside `evaluate_async`, so the first
-evaluable to reach a query created the rubric that the rest were graded against, concurrently with
-judging. Now every rubric exists, is persisted and can be edited before the first judgment is
-asked for. Judging one evaluable directly, without the phase, raises and names the ways to supply a
-rubric rather than quietly generating one.
+`evaluate_experiment` and `evaluate_all_evaluables` call `_prepare_experiment` or `_prepare_query` before the first
+evaluation. Both do nothing in `BaseEvaluator`. The rubric evaluators override them and call `RubricGenerator`.
 
-Per-evaluable work that genuinely needs its own LLM calls has its own hook, `_augment_judgment`,
-reached only after the evaluable has been judged successfully. That is how the built-in
-evidence-recall and citation-quality criteria attach. Neither rubric evaluator overrides
-`evaluate_async` any more, so neither can bypass the judgment cache or swallow an exception.
+All the answers to a query are therefore evaluated with the same rubric, and the rubric is already saved. `evaluate()`
+does not have this step. It raises an error if there is no rubric, and the message lists the ways to add one.
 
-### Aggregates are derived, not judged
+If no rubric can be generated for some queries, `evaluate_experiment` shows a warning and skips them. If all the queries
+are without a rubric, it raises an error.
 
-A judge records one verdict per criterion and nothing else. Everything above that (`average_score`
-for pointwise, the win totals, `winner`, `margin` and `mean_confidence` for pairwise) is a
-`@computed_field` over `criteria`.
+Some criteria need their own LLM calls: evidence recall and citation quality. They are added in `_augment_judgment`,
+which runs only after a successful evaluation.
 
-That makes an inconsistent judgment unrepresentable, and it is what lets the built-in
-evidence-recall and citation-quality checks be ordinary criteria carrying their configured weight,
-rather than corrections applied to a finished score. `model_copy(update={"average_score": ...})` is
-silently ignored on a computed field, so the only way to move an aggregate is to change the
-criteria.
+### When an evaluation is reused
 
-`ragelo/measures.py` holds the boundary to `ir_measures`: measure resolution, classification of which
-measures read subtopic qrels, and construction of qrel and run rows. `ir_measures` is optional, so
-that module is the only place that imports it.
+The fingerprint is a hash of the prompts, the response schema, the model, the rubric and the built-in criteria. Other
+options of the LLM provider, such as the temperature, are not included. A new run evaluates only what has another
+fingerprint. The documents in a prompt count too. If a game gets new documents in its prompt, it is evaluated again.
 
-### Coverage measures need subtopic qrels
+- `force=True` replaces an evaluation with the same fingerprint.
+- An evaluation without a fingerprint comes from a version before 0.8.0. It is reused, unless you use `force=True`.
+- A failed evaluation replaces only another failed one.
+- The results file keeps the older evaluations. The last one is loaded.
+- To use two evaluators of the same type, give each one a `name`.
 
-`StRecall`, `alpha_nDCG`, `NRBP` and `nNRBP` score how much of a query's information need a ranking
-collectively covers. They need to know which criterion each document addresses, which flat qrels
-cannot express: those hold one relevance value per document. `get_rubric_qrels` puts the criterion
-name in the `iteration` field, which is where `ir_measures` looks for a subtopic id. Encoding it in
-the query id instead produces `WARNING: All queries have only 1 subtopic!` and invalid numbers.
+### Loading an answer
 
-`ndeval` derives a query's subtopics from its **relevant** rows alone, so a criterion no document
-addresses simply would not exist for the measure: the denominator would be the criteria retrieval
-happened to find, and a query with nothing addressed would return `NaN`. A relevance-0 row does not
-help, since it declares no subtopic. So `get_rubric_qrels` declares each unaddressed criterion
-against a placeholder document id (`UNADDRESSED_DOC_PREFIX`) that no run can contain: the subtopic
-enters the denominator and stays permanently uncovered, which is what "the ranking missed this part
-of the answer" means. Measured on a 42-question set, this moved `StRecall@10` from 0.70 to 0.58.
+The fields of an answer do not show its class, because one format can have all the fields of another. Each format
+therefore has an `answer_format` tag, and `EvaluatorResult.answer_formats` lists the known formats.
 
-These measures also require `pip install 'ragelo[eval]'`, which pulls `ir-measures[pyndeval]`;
-without `pyndeval` they appear in the `ir_measures` registry but are unsupported.
+Your own format has the tag of the format that it extends, or an empty tag. Its class is not known when a file is
+loaded. The answer is loaded as the closest built-in format, and your fields stay available as attributes.
 
-### Comparison is paired, not two aggregates
+### The context of an answer
 
-`evaluate_retrieval` reports each agent's aggregate, which says which number is bigger but not
-whether the difference is real. `compare_retrieval` reads the same qrels and runs, fixes one query
-domain per metric (every judged query for flat measures, every rubric-carrying query for coverage
-ones), counts a query missing from a run as 0, and reports per-query deltas, win/tie/loss counts
-and a two-sided sign-flip permutation p-value computed in numpy. The zero-fill is what makes the
-comparison paired: both systems are scored over the same denominator, at the cost of means that can
-differ slightly from `calc_aggregate`, which averages only over the queries a run scored. On
-`MetricComparison`, `delta` and the win/tie/loss counts are computed fields over `per_query_delta`,
-so the summary cannot contradict the per-query record it ships with.
+`add_context` adds the documents, the tool calls and the written files at the end of the prompt. It is used by the
+rubric evaluators and the pairwise evaluators. The prompts of `pairwise`, `domain_expert` and similar evaluators already
+have a place for the documents. Only the tool calls and the files are added there. A prompt without context does not
+change.
 
-## Where the layers still leak
+- **Quoting:** documents, tools and agents are not trusted. Each line of their text starts with `| `, names included.
+  They cannot fake a heading or a cut marker.
+- **Known gap:** the question and the answer are not quoted. They can contain a fake `[Context]` line or cut marker. The
+  system prompt tells the judge how to spot a fake. The judge can ignore that.
+- **Cutting:** only the prompt is cut. The stored text stays whole. The limit is in characters, because each provider
+  counts tokens in its own way.
+- **Jev:** the Jev rubric evaluators send the context without the rules. The provider sends the system prompt only for
+  questions that have no instructions, and these evaluators always set them. `jev_pairwise` sends the rules.
 
-- **The built-in judge prompts ignore `Query.reference_answer`.** A gold answer reaches `reasoner`
-  and `domain_expert` only through a `{{ query.metadata.<key> }}` convention in a custom prompt.
+### Totals are calculated
+
+The judge evaluates only the single criteria. The totals are calculated from `criteria`: `average_score` for
+`rubric_pointwise`, and the wins, `winner`, `margin` and `mean_confidence` for `rubric_pairwise`. They are saved too,
+but a change to a total has no effect. To change it, change the criteria.
+
+Evidence recall and citation quality are normal criteria with a weight. The score is not corrected for them afterwards.
+
+## The measures
+
+`ragelo/measures.py` is the only module that imports `ir_measures`, because this package is optional. It reads the names
+of the metrics, and creates the rows for qrels and runs.
+
+### Metrics for rubric coverage
+
+`StRecall`, `alpha_nDCG`, `NRBP` and `nNRBP` measure how much of the rubric is covered by all the documents of a ranking
+together. For this, they need the criteria that each document covers. Normal qrels have only one relevance value for
+each document. `get_rubric_qrels` returns one row for each document and criterion, with the name of the criterion in the
+field `iteration`. `ir_measures` reads the subtopic from that field. The query id is the wrong place for it:
+`ir_measures` then shows `WARNING: All queries have only 1 subtopic!`, and the numbers are wrong.
+
+**Criteria without a document** need an extra row. `ndeval`, the program behind these metrics, counts only the criteria
+that have a relevant document. Without the extra row, a criterion that was missed by all the systems would not count at
+all. `get_rubric_qrels` adds a relevant document that does not exist (`UNADDRESSED_DOC_PREFIX`) for each of these
+criteria. No system can return it, and the criterion counts as missed. In a test with 42 questions, this changed
+`StRecall@10` from 0.70 to 0.58.
+
+These metrics need `pyndeval`. It is installed with `pip install 'ragelo[eval]'`.
+
+### Elo ratings
+
+The ratings are always calculated from the stored games of one evaluator, also after a single game or for a new agent.
+The ranker does not count games itself. A game that is replaced or evaluated again therefore counts once, with its last
+result.
+
+### Comparing two systems
+
+`evaluate_retrieval` returns the mean of each metric for each agent. It does not say if a difference is only luck.
+`compare_retrieval` uses the same evaluations, and compares the two systems on each query. It returns the differences,
+the number of queries won, tied and lost, and a p-value from a two-sided permutation test.
+
+Both systems are measured on the same queries: the ones with at least one evaluated document. If a system returned
+nothing for such a query, the query counts as 0. `evaluate_retrieval` does the same, and the means are equal. In `MetricComparison`, the mean difference and the counts are calculated from `per_query_delta`.
+
+## Known limits
+
+- **Values that JSON does not have:** a date in the metadata is a text after the experiment is reopened, and a set is a
+  list. A prompt that uses `{{ query.metadata.date.year }}` only works before that.
+- **Custom answer formats:** if an experiment is reopened, an answer has all its fields but not its class. Its own
+  `relevance()` and `subtopics()` are lost. In the table of `get_results()`, a format with the fields `qid` and
+  `answer_qid` loses one of the two columns.
+- **Queries without ids:** they are added again each time. A warning asks for ids.
+- **Forked processes:** the sync methods hang in a process made with `os.fork()`. The async methods work.
+- **Citation quality:** the judge sees the retrieved documents, but not the tool calls and files of the agent. It cannot
+  check an excerpt from a source that is only there.
+- **Several processes:** only one process and one `Experiment` object can use a file at a time. The last one that saves
+  replaces the file, and the queries, answers and rubrics added by the others are lost. A warning is logged. Several
+  threads can share one `Experiment` object.
+- **Overlapping runs:** if two runs of the same evaluator overlap, an item can be evaluated twice. The last evaluation
+  is stored. Two rubric evaluators can also generate a rubric twice. Both use the first one.
+- **Retrievers without results:** a retriever that finds no documents for any query is not in the metrics. A warning is
+  logged.
+- **Reference answers:** the built-in prompts do not contain `Query.reference_answer`. To show a reference answer to the
+  judge, write your own prompt with `{{ query.reference_answer }}`.

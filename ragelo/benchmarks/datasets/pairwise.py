@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 from typing import Any
 
 from ragelo import Experiment, get_answer_evaluator
@@ -24,7 +22,7 @@ def game_usage(result: PairwiseGameEvaluatorResult) -> LLMUsage | None:
 
 
 class PairwiseDataset(Dataset[BaseAnswerEvaluator, T_Outcome]):
-    """Games between two answers, judged in both answer orders. A variant is the name of a pairwise answer
+    """Games between two answers, evaluated in both answer orders. A variant is the name of a pairwise answer
     evaluator."""
 
     calls_per_evaluation = 2

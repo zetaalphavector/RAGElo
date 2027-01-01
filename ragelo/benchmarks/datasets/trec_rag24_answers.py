@@ -1,11 +1,9 @@
 """TREC 2024 RAG, answer assessments: full system answers with NIST's nugget judgments.
 
 A nugget is an atomic fact a good answer to the topic should contain, marked vital or okay. Every answer of a
-topic is judged against all of the topic's nuggets as support, partial_support or not_support. That is the
-shape of a RAGElo rubric, so a topic's nuggets become its rubric and each answer is judged against it.
+topic is evaluated against all of the topic's nuggets as support, partial_support or not_support. That is the
+shape of a RAGElo rubric, so a topic's nuggets become its rubric and each answer is evaluated against it.
 """
-
-from __future__ import annotations
 
 import json
 import random
@@ -85,7 +83,7 @@ def load(data_dir: Path) -> AnswerData:
             for i, nugget in enumerate(row["nuggets"], start=1)
         ]
         if nuggets.setdefault(qid, topic_nuggets) != topic_nuggets:
-            raise ValueError(f"Run {row['run_id']} was judged against other nuggets than the rest of topic {qid}")
+            raise ValueError(f"Run {row['run_id']} was evaluated against other nuggets than the rest of topic {qid}")
         queries[qid] = row["query"]
         answers.setdefault(qid, {})[row["run_id"]] = row["answer_text"]
         assignments.setdefault(qid, {})[row["run_id"]] = [nugget["assignment"] for nugget in row["nuggets"]]
@@ -249,7 +247,7 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
         return experiment
 
     def outcome(self, experiment: Experiment, evaluator: BaseAnswerEvaluator, throughput: Throughput) -> Tournament:
-        name = str(evaluator.config.evaluator_name)
+        name = evaluator.name
         n_games = decided = agreeing = ties = 0
         usages = []
         for query in experiment:
@@ -264,20 +262,17 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
                 n_games += 1
                 if usage := game_usage(result):
                     usages.append(usage)
-                agent_a, agent_b = game.agent_a_answer.agent, game.agent_b_answer.agent
-                winner = {"A": agent_a, "B": agent_b}.get(result.answer.winner)
+                agent_a, agent_b = result.agent_a, result.agent_b
+                winner = result.winning_agent
                 ties += winner is None
                 if human[agent_a] != human[agent_b] and winner is not None:
                     decided += 1
                     agreeing += winner == max((agent_a, agent_b), key=human.__getitem__)
 
-        # The ranker shuffles the games of each of its tournaments with the global generator.
-        random.seed(self.config.seed)
-        ranking = get_agent_ranker("elo").run(experiment)
+        ranking = get_agent_ranker("elo", seed=self.config.seed).run(experiment)
         return Tournament(
             elo=ranking.scores,
-            # The ranker adds up the wins of every tournament it replays the same games in.
-            wins={run: wins // ranking.total_tournaments for run, wins in ranking.wins.items()},
+            wins=ranking.wins,
             n_games=n_games,
             n_failed=len(self.items(experiment)) - n_games,
             decided=decided,
@@ -315,7 +310,7 @@ class TrecRag24AnswersDataset(PairwiseDataset[Tournament]):
             summary = (
                 f"Kendall tau {kendall_tau(scores, ratings):.3f} and Spearman "
                 f"{spearman(scores, ratings):.3f} between the Elo ratings and the human scores.\n"
-                f"Games: {played.n_games} judged, {played.n_failed} failed, {played.ties} tied. The winner is the "
+                f"Games: {played.n_games} evaluated, {played.n_failed} failed, {played.ties} tied. The winner is the "
                 f"answer with the higher human score in {played.agreeing} of the {played.decided} games that have "
                 f"one ({agreement}).\n"
                 f"Per game: {tokens[0]} input and {tokens[2]} output tokens{cost}, "

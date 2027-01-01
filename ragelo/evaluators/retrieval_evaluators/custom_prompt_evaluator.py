@@ -8,4 +8,6 @@ from ragelo.types.types import RetrievalEvaluatorTypes
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.CUSTOM_PROMPT)
 class CustomPromptEvaluator(BaseRetrievalEvaluator[CustomPromptEvaluatorConfig]):
+    """Scores how relevant a document is to the query, with a prompt that you write."""
+
     config: CustomPromptEvaluatorConfig

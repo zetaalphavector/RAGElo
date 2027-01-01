@@ -18,7 +18,6 @@ from ragelo.types.configurations import RDNAMEvaluatorConfig
 from ragelo.types.evaluables import Document
 from ragelo.types.formats import LLMInputPrompt, LLMResponseType
 from ragelo.types.query import Query
-from ragelo.types.results import RDNAMEvaluatorResult
 from ragelo.types.types import RetrievalEvaluatorTypes
 from ragelo.utils import string_to_template
 
@@ -31,8 +30,11 @@ ASPECTS = {
 
 @RetrievalEvaluatorFactory.register(RetrievalEvaluatorTypes.RDNAM)
 class RDNAMEvaluator(BaseRetrievalEvaluator[RDNAMEvaluatorConfig]):
+    """Scores how relevant a document is to the query, with the prompt from the paper by Thomas et al. (2023),
+    https://arxiv.org/abs/2309.10621.
+    """
+
     config: RDNAMEvaluatorConfig
-    result_type = RDNAMEvaluatorResult
     answer_format = RDNAMEvaluationAnswer
     relevance_grades = (
         "not relevant, should never be shown for this query",

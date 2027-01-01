@@ -1,4 +1,4 @@
-"""The contract between an Experiment and the retrieval systems it compares."""
+"""The interface between an experiment and retrieval systems."""
 
 from __future__ import annotations
 
@@ -17,8 +17,7 @@ logger = logging.getLogger(__name__)
 class RetrievedDocument(BaseModel):
     """A document returned by a retriever.
 
-    Pooling shares judgements between retrievers by `did`, so an ID must identify the same
-    text everywhere. A None score is recorded as 1/(rank+1), preserving the ranking.
+    Retrievers that return the same `did` must return the same text. Without a `score`, the score at position n is 1/n.
     """
 
     did: str
@@ -44,10 +43,9 @@ class RunFile(BaseModel):
 
 
 class FileRetriever:
-    """Serves a pre-extracted run file as a Retriever.
+    """Returns the documents of a saved run file.
 
-    Documents without text cannot be judged, so they are dropped at load and counted in
-    `skipped_without_text`.
+    Documents without text are left out, because they cannot be evaluated. `skipped_without_text` counts them.
     """
 
     def __init__(self, runs: dict[str, list[RetrievedDocument]], skipped_without_text: int = 0) -> None:
@@ -56,7 +54,7 @@ class FileRetriever:
 
     @classmethod
     def from_run_file(cls, path: str | Path) -> FileRetriever:
-        run_file = RunFile.model_validate_json(Path(path).read_text())
+        run_file = RunFile.model_validate_json(Path(path).read_text(encoding="utf-8"))
         runs: dict[str, list[RetrievedDocument]] = {}
         skipped = 0
         for qid, documents in run_file.runs.items():
@@ -64,7 +62,7 @@ class FileRetriever:
             skipped += len(documents) - len(kept)
             runs[qid] = kept
         if skipped:
-            logger.warning(f"{path}: dropped {skipped} documents without text, which cannot be judged.")
+            logger.warning(f"{path}: dropped {skipped} documents without text, which cannot be evaluated.")
         return cls(runs, skipped)
 
     async def retrieve(self, query: Query, top_k: int) -> list[RetrievedDocument]:
@@ -75,7 +73,10 @@ class FileRetriever:
 
 
 class NamespacedRetriever:
-    """Prefixes every did a retriever returns, so systems searching different corpora can pool."""
+    """Adds a prefix to the document ids of a retriever.
+
+    Use it if your systems search different collections, where the same id can mean two different documents.
+    """
 
     def __init__(self, retriever: Retriever, prefix: str) -> None:
         self.__retriever = retriever

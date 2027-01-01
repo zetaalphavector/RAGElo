@@ -1,6 +1,5 @@
-from __future__ import annotations
-
 import asyncio
+import contextlib
 from abc import abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -28,19 +27,19 @@ class _Batch:
 
 
 class JevProvider(BaseLLMProvider):
-    """TypeSafe's Jev answers typed questions about a state with probabilities and generates no text, so only
-    the jev evaluators can use it. The subclasses differ in how they reach it, and all return a `JevResponse`.
+    """Base class of the providers for Jev.
 
-    Prompts that share a `batch_key` and arrive within `config.batch_wait` seconds are asked in one request, up
-    to `config.batch_size` of them, which costs fewer input tokens. A batch only forms
-    from calls that are in flight together, so it needs `n_processes` of that size.
+    Jev answers questions with probabilities and does not write text. Only the jev evaluators can use it.
+
+    Up to `batch_size` prompts for the same query are sent in one request, which uses fewer tokens. The prompts must arrive
+    within `batch_wait` seconds. Set `n_threads` to at least `batch_size`.
     """
 
     config: JevConfiguration
 
-    def __init__(self, config: JevConfiguration) -> None:
-        super().__init__(config)
-        self.__waiting: dict[str, _Batch] = {}
+    def __init__(self, config: JevConfiguration, client: Any = None) -> None:
+        super().__init__(config, client)
+        self.__waiting: dict[tuple[asyncio.AbstractEventLoop, str], _Batch] = {}
 
     @abstractmethod
     async def _request(self, state: JevState, questions: JevQuestions) -> LLMResponseType[JevResponse]:
@@ -49,9 +48,9 @@ class JevProvider(BaseLLMProvider):
     async def call_async(self, input: LLMInputPrompt, response_schema: type[T_Schema]) -> LLMResponseType[T_Schema]:
         """Returns a JevResponse as the parsed answer. The jev evaluators turn it into `response_schema`."""
         if input.batch_key is None or self.config.batch_size < 2:
-            return await self._request(self._state(input), self._questions(input))  # type: ignore[return-value]
+            return await self.__ask(input)  # type: ignore[return-value]
         loop = asyncio.get_running_loop()
-        key = input.batch_key
+        key = (loop, input.batch_key)
         batch = self.__waiting.setdefault(key, _Batch())
         future: asyncio.Future[LLMResponseType[JevResponse]] = loop.create_future()
         batch.prompts.append(input)
@@ -62,32 +61,40 @@ class JevProvider(BaseLLMProvider):
             self.__send(key)
         return await future  # type: ignore[return-value]
 
-    def __send(self, key: str) -> None:
+    def __send(self, key: tuple[asyncio.AbstractEventLoop, str]) -> None:
         batch = self.__waiting.pop(key, None)
         if batch is None:
             return
         if batch.timer is not None:
             batch.timer.cancel()
-        asyncio.ensure_future(self.__answer(batch))
+        waiting = [(prompt, future) for prompt, future in zip(batch.prompts, batch.futures) if not future.done()]
+        if waiting:
+            asyncio.ensure_future(self.__answer(waiting))
 
-    async def __answer(self, batch: _Batch) -> None:
+    async def __answer(
+        self, waiting: list[tuple[LLMInputPrompt, asyncio.Future[LLMResponseType[JevResponse]]]]
+    ) -> None:
         """A merged request that fails, say for being too long, is asked again one prompt at a time."""
-        responses: Sequence[LLMResponseType[JevResponse] | BaseException]
-        try:
-            responses = await self.__ask_together(batch.prompts)
-        except Exception:  # noqa: BLE001 - every prompt gets its own outcome below
-            responses = await asyncio.gather(
-                *(self._request(self._state(p), self._questions(p)) for p in batch.prompts), return_exceptions=True
-            )
-        for future, response in zip(batch.futures, responses):
+        prompts = [prompt for prompt, _ in waiting]
+        responses: Sequence[LLMResponseType[JevResponse] | BaseException] = []
+        if len(prompts) > 1:
+            with contextlib.suppress(Exception):
+                responses = await self.__ask_together(prompts)
+        if not responses:
+            waiting = [(prompt, future) for prompt, future in waiting if not future.done()]
+            responses = await asyncio.gather(*(self.__ask(prompt) for prompt, _ in waiting), return_exceptions=True)
+        for (_, future), response in zip(waiting, responses):
+            if future.done():
+                continue
             if isinstance(response, BaseException):
                 future.set_exception(response)
             else:
                 future.set_result(response)
 
+    async def __ask(self, prompt: LLMInputPrompt) -> LLMResponseType[JevResponse]:
+        return await self._request(self._state(prompt), self._questions(prompt))
+
     async def __ask_together(self, prompts: list[LLMInputPrompt]) -> list[LLMResponseType[JevResponse]]:
-        if len(prompts) == 1:
-            return [await self._request(self._state(prompts[0]), self._questions(prompts[0]))]
         state = {f"item_{i}": self._state(prompt) for i, prompt in enumerate(prompts)}
         questions = {
             f"item_{i}__{name}": question
@@ -108,7 +115,10 @@ class JevProvider(BaseLLMProvider):
 
     @staticmethod
     def __shares(usage: LLMUsage | None, n: int) -> list[LLMUsage | None]:
-        """Equal shares of a request's tokens, with the remainder on the first so the shares add up to it."""
+        """Returns equal shares of the tokens of a request.
+
+        The first share also gets the remainder.
+        """
         if usage is None:
             return [None] * n
         shares: list[LLMUsage | None] = []
@@ -126,7 +136,7 @@ class JevProvider(BaseLLMProvider):
     @staticmethod
     def _state(input: LLMInputPrompt) -> str:
         if input.user_message is None:
-            raise ValueError("Jev judges a state, which the jev evaluators pass as the user message.")
+            raise ValueError("Jev evaluates a state, which the jev evaluators pass as the user message.")
         return input.user_message
 
     @staticmethod
